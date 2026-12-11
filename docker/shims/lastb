@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# linux-incident-lab - Shim de 'lastb' (Simulación de solo lectura, G7 / T1110)
+# ==============================================================================
+# Muestra intentos fallidos de autenticación reconstruidos desde /var/log/auth.log
+# (eventos "Failed password"). El contenedor no mantiene un fichero btmp real.
+# En un servidor real, lastb lee /var/log/btmp. Útil para analizar patrones de
+# fuerza bruta sin ejecutar tráfico de red real.
+set -u
+
+AUTH_LOG="/var/log/auth.log"
+
+echo "# [simulación] lastb (reconstruido desde /var/log/auth.log; sin btmp real)"
+echo "nombre_usuario  terminal        origen                intento_fallido"
+echo "--------------------------------------------------------------------------"
+
+if [[ -f "$AUTH_LOG" ]]; then
+    grep -E "Failed password (for |for invalid user )" "$AUTH_LOG" 2>/dev/null | while read -r line; do
+        user="$(printf '%s\n' "$line" | sed -E 's/.*Failed password for (invalid user )?([^ ]+) from.*/\2/')"
+        host="$(printf '%s\n' "$line" | sed -E 's/.*from ([^ ]+) port.*/\1/')"
+        ts="$(printf '%s\n' "$line" | awk '{print $1, $2, $3}')"
+        [[ -z "$host" ]] && host="desconocido"
+        printf '%-14s %-16s %-20s %s\n' "$user" "sshd" "$host" "$ts"
+    done
+fi
+echo "-- Fin de la lista simulada de fallos de autenticación --"

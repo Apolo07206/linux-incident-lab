@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# linux-incident-lab - Shim de 'dmesg' (Simulación de solo lectura, G8)
+# ==============================================================================
+# El contenedor no expone /dev/kmsg (requiere capacidades de kernel que el
+# laboratorio no concede por política de no usar --privileged). Este shim
+# muestra el mensaje de arranque simulado del kernel guardado en
+# /var/log/journal-sim/kernel.log. No es salida del kernel real del host.
+set -u
+
+KERNEL_LOG="/var/log/journal-sim/kernel.log"
+
+echo "# [simulación] dmesg (arranque simulado del kernel; /dev/kmsg no accesible)"
+echo "# Nota: en un servidor real dmesg lee el anillo de mensajes del kernel;"
+echo "# aquí se muestra la bitácora de arranque simulada del laboratorio."
+echo ""
+
+if [[ -f "$KERNEL_LOG" ]]; then
+    cat "$KERNEL_LOG"
+else
+    echo "-- No hay registros de arranque simulados --"
+fi

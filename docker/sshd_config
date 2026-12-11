@@ -1,0 +1,52 @@
+# ==============================================================================
+# linux-incident-lab - Configuración endurecida de OpenSSH
+# ==============================================================================
+# Limita el acceso remoto únicamente al usuario 'auditor', desactiva login de
+# root, restringe túneles/reenvíos innecesarios y registra eventos hacia /dev/log.
+# ==============================================================================
+
+# Puerto interno del contenedor (mapeado en el host según config/lab.conf)
+Port 22
+AddressFamily inet
+Protocol 2
+
+# Claves de host persistentes (montadas desde runtime/ssh_keys/ en el host)
+HostKey /etc/ssh/host_keys_persist/ssh_host_ed25519_key
+HostKey /etc/ssh/host_keys_persist/ssh_host_rsa_key
+
+# Registro hacia syslog simulado (/dev/log -> /var/log/auth.log y journal-sim)
+SyslogFacility AUTH
+LogLevel INFO
+
+# Seguridad y control de cuentas
+PermitRootLogin no
+AllowUsers auditor
+MaxAuthTries 4
+MaxSessions 5
+LoginGraceTime 30
+
+# Métodos de autenticación
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+PasswordAuthentication yes
+PermitEmptyPasswords no
+KbdInteractiveAuthentication no
+
+# Reducir superficie de abuso y evitar pivotes de red innecesarios
+X11Forwarding no
+AllowTcpForwarding no
+AllowAgentForwarding no
+PermitTunnel no
+GatewayPorts no
+PermitUserEnvironment no
+
+# Integración PAM y experiencia de entrada limpia
+UsePAM yes
+PrintMotd yes
+PrintLastLog yes
+TCPKeepAlive yes
+ClientAliveInterval 300
+ClientAliveCountMax 2
+
+# Subsistema SFTP estándar (útil si el analista copia reportes propios)
+Subsystem sftp /usr/lib/openssh/sftp-server

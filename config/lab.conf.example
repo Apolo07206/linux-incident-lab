@@ -1,0 +1,71 @@
+# ==============================================================================
+# linux-incident-lab - Plantilla segura de configuración (Host Lubuntu)
+# ==============================================================================
+# Copia este archivo como config/lab.conf antes de iniciar el laboratorio:
+#   cp config/lab.conf.example config/lab.conf
+#
+# IMPORTANTE: Nunca subas tu config/lab.conf real con contraseñas o claves a Git.
+# ==============================================================================
+
+# --- Identidad del contenedor e imagen ---
+LAB_CONTAINER_NAME="linux-incident-lab"
+LAB_IMAGE_NAME="linux-incident-lab:g5"
+LAB_HOSTNAME="srv-ops-01"
+
+# --- Configuración de red y acceso SSH ---
+# "AUTO" detecta la IP LAN principal de Lubuntu; también puedes fijar una IP
+# concreta (ej. "192.168.1.50"). Evita "0.0.0.0" en equipos expuestos.
+LAB_SSH_BIND_IP="AUTO"
+LAB_SSH_PORT="2222"
+
+# --- Credenciales del analista dentro del laboratorio ---
+# En la versión G5 el usuario investigador es fijo ("auditor") para mantener
+# coherencia con sshd_config y el catálogo de escenarios.
+LAB_AUDITOR_USER="auditor"
+
+# OBLIGATORIO: Define una contraseña local fuerte antes de ejecutar lab.sh
+# (no puede quedar vacía ni compuesta solo por espacios).
+# Ejemplo: LAB_AUDITOR_PASS="MiClaveLocalSegura2026!"
+LAB_AUDITOR_PASS=""
+
+# Ruta opcional en Lubuntu hacia la clave pública SSH (.pub) de tu máquina analista
+# (ej. "/home/tu_usuario/.ssh/id_ed25519.pub").
+LAB_AUTHORIZED_KEY_FILE=""
+
+# Si es "true", exige que LAB_AUTHORIZED_KEY_FILE exista, sea legible y contenga
+# una clave pública válida; además deshabilita el login por contraseña en SSH.
+LAB_SSH_KEY_ONLY="false"
+
+# --- Límites de recursos del contenedor (protección para 4 GB de RAM) ---
+LAB_MEM_LIMIT="512m"
+LAB_MEM_SWAP_LIMIT="512m"
+LAB_CPU_LIMIT="1.0"
+LAB_PIDS_LIMIT="128"
+
+# --- Motor de redacción del reporte (se apaga antes de iniciar investigación) ---
+# Valores: "template" | "llamacpp" | "bitnet" | "auto"
+AI_ENGINE="template"
+
+# Umbrales mínimos de RAM libre real (MemAvailable en /proc/meminfo) en MB
+AI_MIN_FREE_RAM_MB="1500"
+AI_BITNET_MIN_FREE_RAM_MB="2000"
+AI_TIMEOUT_SEC="45"
+
+# Rutas opcionales en el host Lubuntu si activas un backend experimental de IA
+AI_LLAMACPP_BIN="/opt/llm/llama.cpp/build/bin/llama-cli"
+AI_LLAMACPP_MODEL="/opt/llm/models/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+AI_BITNET_DIR="/opt/llm/BitNet"
+AI_BITNET_MODEL="/opt/llm/BitNet/models/BitNet-b1.58-2B-4T/ggml-model-i2_s.gguf"
+
+# --- Comportamiento de limpieza ---
+LAB_CLEAN_ON_EXIT="true"
+
+# --- Módulos de conocimiento activos (además del núcleo G5 siempre activo) ---
+# g1=kernel/modos/syscalls, g2=configuración del sistema, g3=filesystem/montajes,
+# g6=paquetes/repositorios, g7=logs (extensiones), g8=arranque/recuperación
+LAB_ACTIVE_MODULES="g1,g2,g3,g6,g7,g8"
+
+# Directorio del host Lubuntu con una imagen de evidencia montada (solo lectura)
+# para prácticas G3 (montaje ro,loop,noexec,nodev,nosuid). Vacío = sin evidencia.
+# Ver engine/modules/g3_filesystem/host/mount_evidence_image.sh
+LAB_EVIDENCE_HOST_DIR=""

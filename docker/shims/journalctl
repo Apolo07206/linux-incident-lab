@@ -1,0 +1,265 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# linux-incident-lab - Shim ligero de 'journalctl' (Nivel G5)
+# ==============================================================================
+# Consulta registros estructurados en /var/log/journal-sim/ y los archivos del
+# sistema (/var/log/auth.log, /var/log/syslog) con filtros habituales de SOC L1.
+# ==============================================================================
+
+set -u
+
+JOURNAL_DIR="/var/log/journal-sim"
+UNIT_FILTER=""
+LINES_LIMIT=""
+REVERSE_ORDER=0
+PRIORITY_FILTER=""
+KERNEL_ONLY=0
+BOOT_MODE=0
+SINCE=""
+UNTIL=""
+COMM_FILTER=""
+
+show_help() {
+    cat <<'EOF'
+Uso: journalctl [OPCIONES]
+Opciones soportadas:
+  -u, --unit=UNIDAD     Filtrar por unidad (ej. ssh, cron, inventario-api)
+  -n, --lines=N         Mostrar las últimas N líneas
+  -r, --reverse         Mostrar registros del más reciente al más antiguo
+  -p, --priority=NIVEL  Filtrar por severidad (emerg..debug; p. ej. err, warning)
+  -b, --boot[=N]        Arranque actual (0/1) o previo (-1)
+  -k, --dmesg           Mostrar mensajes iniciales simulados del kernel
+  --since=FECHA         Solo registros desde FECHA (ej. "2026-12-11 03:16:00")
+  --until=FECHA         Solo registros hasta FECHA
+  _COMM=NOMBRE          Solo registros del proceso/comunidad (ej. _COMM=sudo)
+  -x, -e, --no-pager    Aceptados por compatibilidad de consola
+  -h, --help            Mostrar esta ayuda
+EOF
+}
+
+# Normalizar nombre de unidad
+normalize_unit() {
+    local name="$1"
+    if [[ "$name" != *.* ]]; then
+        echo "${name}.service"
+    else
+        echo "$name"
+    fi
+}
+
+# Procesar argumentos estándar de journalctl
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -u)
+            shift
+            UNIT_FILTER="${1:-}"
+            ;;
+        --unit=*)
+            UNIT_FILTER="${1#--unit=}"
+            ;;
+        -n)
+            shift
+            LINES_LIMIT="${1:-20}"
+            ;;
+        -n[0-9]*)
+            LINES_LIMIT="${1#-n}"
+            ;;
+        --lines=*)
+            LINES_LIMIT="${1#--lines=}"
+            ;;
+        -r|--reverse)
+            REVERSE_ORDER=1
+            ;;
+        -p)
+            shift
+            PRIORITY_FILTER="${1:-}"
+            ;;
+        --priority=*)
+            PRIORITY_FILTER="${1#--priority=}"
+            ;;
+        -k|--dmesg)
+            KERNEL_ONLY=1
+            ;;
+        -b|--boot)
+            BOOT_MODE=1
+            # Aceptar el valor opcional: -b -1 (arranque previo), -b 0/-b 1 (actual)
+            case "${2:-}" in
+                -1) shift ;;
+                0|1) shift ;;
+            esac
+            ;;
+        --boot=*)
+            case "${1#--boot=}" in
+                -1) BOOT_MODE=2 ;;
+                *) BOOT_MODE=1 ;;
+            esac
+            ;;
+        --since=*)
+            SINCE="${1#--since=}"
+            ;;
+        --since)
+            shift
+            SINCE="${1:-}"
+            ;;
+        --until=*)
+            UNTIL="${1#--until=}"
+            ;;
+        --until)
+            shift
+            UNTIL="${1:-}"
+            ;;
+        _COMM=*)
+            COMM_FILTER="${1#_COMM=}"
+            ;;
+        -x|-e|-xe|--no-pager|-f)
+            # Aceptados para no romper hábitos del analista
+            if [[ "$1" == "-xe" || "$1" == "-e" ]]; then
+                [[ -z "$LINES_LIMIT" ]] && LINES_LIMIT=40
+            fi
+            ;;
+        -h|--help)
+            show_help
+            exit 0
+            ;;
+        *)
+            # Ignorar argumentos desconocidos menores o advertir si parece opción inválida
+            if [[ "$1" == -* ]]; then
+                echo "journalctl: opción no reconocida '$1' (usa --help)" >&2
+                exit 1
+            fi
+            ;;
+    esac
+    shift || true
+done
+
+# Modo mensajes de arranque/kernel
+if [[ $KERNEL_ONLY -eq 1 ]]; then
+    if [[ -f "${JOURNAL_DIR}/kernel.log" ]]; then
+        cat "${JOURNAL_DIR}/kernel.log"
+    else
+        echo "-- No kernel entries --"
+    fi
+    exit 0
+fi
+
+# Recopilar fuentes según el filtro de unidad
+collect_logs() {
+    if [[ -n "$UNIT_FILTER" ]]; then
+        local unit
+        unit="$(normalize_unit "$UNIT_FILTER")"
+        if [[ -f "${JOURNAL_DIR}/${unit}.log" ]]; then
+            cat "${JOURNAL_DIR}/${unit}.log"
+        else
+            # Buscar coincidencias por nombre parcial del servicio en syslog/journal
+            grep -hE "(${UNIT_FILTER}|${unit})" "${JOURNAL_DIR}"/*.log /var/log/syslog /var/log/auth.log 2>/dev/null || true
+        fi
+    else
+        # Unificar todas las bitácoras del journal manteniendo orden cronológico por prefijo temporal
+        cat "${JOURNAL_DIR}"/*.log 2>/dev/null || true
+    fi
+}
+
+# Filtrar por prioridad real (0=emerg .. 7=debug), igual que journalctl -p:
+# -p N muestra los mensajes con prioridad igual o MAS severa que N.
+# Las lineas de journal-sim llevan su PRI real en el marcador final [P=N];
+# las que no lo tienen (arranque, kernel) se consideran informativas.
+# Al salir se elimina el marcador para no ensuciar la salida del analista.
+filter_priority() {
+    local max_pri pri rest line
+    case "$PRIORITY_FILTER" in
+        "" )
+            cat
+            return
+            ;;
+        emerg|0) max_pri=0 ;;
+        alert|1) max_pri=1 ;;
+        crit|2)  max_pri=2 ;;
+        err|error|3) max_pri=3 ;;
+        warning|warn|4) max_pri=4 ;;
+        notice|5) max_pri=5 ;;
+        info|6)  max_pri=6 ;;
+        debug|7) max_pri=7 ;;
+        *)
+            cat
+            return
+            ;;
+    esac
+    while IFS= read -r line; do
+        pri=6
+        if [[ "$line" =~ \ \[P=([0-7])\]$ ]]; then
+            pri="${BASH_REMATCH[1]}"
+            rest="${line% \[P=${pri}\]}"
+        else
+            rest="$line"
+        fi
+        [[ "$pri" -le "$max_pri" ]] && printf '%s\n' "$rest"
+    done
+}
+
+# Eliminar el marcador [P=N] cuando no hay filtro de prioridad activo
+strip_pri() {
+    sed -E 's/ \[P=[0-7]\]$//'
+}
+
+# Filtro por nombre del proceso/comunidad (simula _COMM= de journald sobre
+# los archivos de texto disponibles, p. ej. _COMM=sudo).
+filter_comm() {
+    [[ -z "$COMM_FILTER" ]] && { cat; return; }
+    grep -iE "${COMM_FILTER}" || true
+}
+
+# Filtro por marcas temporales usando --since / --until.
+# Las líneas de bitácora del entorno tienen prefijo "Mes Dia HH:MM:SS".
+filter_since_until() {
+    local since_epoch=0 until_epoch=0 now_year line ts epoch
+    [[ -n "$SINCE" ]] && since_epoch="$(date -d "$SINCE" +%s 2>/dev/null || echo 0)"
+    [[ -n "$UNTIL" ]] && until_epoch="$(date -d "$UNTIL" +%s 2>/dev/null || echo 0)"
+    [[ $since_epoch -eq 0 && $until_epoch -eq 0 ]] && { cat; return; }
+    now_year="$(date +%Y)"
+    while IFS= read -r line; do
+        [[ -z "$line" ]] && { printf '%s\n' "$line"; continue; }
+        ts="$(printf '%s\n' "$line" | awk '{print $1, $2, $3}')"
+        epoch="$(date -d "$ts $now_year" +%s 2>/dev/null || echo 0)"
+        if [[ $epoch -eq 0 ]]; then
+            printf '%s\n' "$line"
+            continue
+        fi
+        [[ $since_epoch -ne 0 && $epoch -lt $since_epoch ]] && continue
+        [[ $until_epoch -ne 0 && $epoch -gt $until_epoch ]] && continue
+        printf '%s\n' "$line"
+    done
+}
+
+BOOT_LOG_CURRENT="${JOURNAL_DIR}/boot.log"
+BOOT_LOG_PREV="${JOURNAL_DIR}/boot-1.log"
+
+if [[ $BOOT_MODE -eq 1 ]]; then
+    if [[ -f "$BOOT_LOG_CURRENT" ]]; then
+        OUTPUT="$(cat "$BOOT_LOG_CURRENT")"
+    else
+        OUTPUT="-- No hay registros de arranque actual --"
+    fi
+elif [[ $BOOT_MODE -eq 2 ]]; then
+    if [[ -f "$BOOT_LOG_PREV" ]]; then
+        OUTPUT="$(cat "$BOOT_LOG_PREV")"
+    else
+        OUTPUT="-- No hay registros de arranque previo --"
+    fi
+else
+    OUTPUT="$(collect_logs | filter_priority | filter_comm | filter_since_until | strip_pri)"
+fi
+
+if [[ -z "$OUTPUT" ]]; then
+    echo "-- No entries --"
+    exit 0
+fi
+
+if [[ $REVERSE_ORDER -eq 1 ]]; then
+    OUTPUT="$(printf '%s\n' "$OUTPUT" | tac 2>/dev/null || printf '%s\n' "$OUTPUT" | awk '{a[NR]=$0} END {for(i=NR;i>=1;i--) print a[i]}')"
+fi
+
+if [[ -n "$LINES_LIMIT" && "$LINES_LIMIT" =~ ^[0-9]+$ ]]; then
+    printf '%s\n' "$OUTPUT" | tail -n "$LINES_LIMIT"
+else
+    printf '%s\n' "$OUTPUT"
+fi

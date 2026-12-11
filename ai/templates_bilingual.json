@@ -1,0 +1,30 @@
+{
+  "openings_es": [
+    "Durante las últimas horas hemos observado comportamientos inusuales en uno de nuestros servidores Linux internos.",
+    "El equipo de operaciones reportó anomalías recientes en uno de los nodos Linux de producción interna.",
+    "Tras una revisión rutinaria de infraestructura detectamos indicios de actividad no documentada en este servidor Linux."
+  ],
+  "openings_en": [
+    "Over the past few hours, we have observed unusual behavior on one of our internal Linux servers.",
+    "Operations staff reported recent anomalies on one of our internal Linux nodes.",
+    "During a routine infrastructure check, we identified signs of undocumented activity on this Linux server."
+  ],
+  "requests_es": [
+    "Necesitamos que investigues lo sucedido, identifiques posibles evidencias de compromiso, verifiques si existe algún mecanismo de persistencia y documentes tus hallazgos junto con acciones de contención.",
+    "Te solicitamos realizar una revisión técnica completa del sistema para determinar el alcance de los cambios, distinguir actividad legítima de sospechosa y proponer medidas de contención."
+  ],
+  "requests_en": [
+    "We need you to investigate what happened, identify potential indicators of compromise, determine whether any persistence mechanism exists, and document your findings along with containment recommendations.",
+    "Please perform a thorough technical review of the host to determine the scope of changes, separate legitimate activity from suspicious behavior, and recommend containment steps."
+  ],
+  "difficulty_notes_es": {
+    "facil": "Prioridad operativa: Estándar. Se espera un análisis ordenado de procesos, servicios, permisos y registros básicos.",
+    "medio": "Prioridad operativa: Media-Alta. Algunos indicios podrían estar distribuidos entre distintas áreas del sistema.",
+    "dificil": "Prioridad operativa: Alta. Ten en cuenta que en el servidor coexisten tareas administrativas legítimas con posibles cambios no autorizados."
+  },
+  "difficulty_notes_en": {
+    "facil": "Operational priority: Standard. A structured review of processes, services, permissions, and basic logs is expected.",
+    "medio": "Operational priority: Medium-High. Relevant artifacts may be distributed across multiple areas of the system.",
+    "dificil": "Operational priority: High. Keep in mind that legitimate administrative tasks coexist with potential unauthorized changes on this host."
+  }
+}

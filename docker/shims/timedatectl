@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# linux-incident-lab - Shim de solo lectura de 'timedatectl' (Simulación G2)
+# ==============================================================================
+# Simulación de lectura de reloj y zona horaria. El contenedor no ejecuta
+# systemd-timesyncd ni puede ajustar el reloj del host; todos los registros
+# del contenedor usan la hora del host Lubuntu, lo cual es un dato relevante
+# para la correlación de logs entre máquinas (distintos husos horarios rompen
+# la correlación si no se normalizan a UTC).
+set -u
+
+TIMEZONE_FILE="/etc/timezone"
+LOCAL_TIME="$(date '+%Y-%m-%d %H:%M:%S %Z' 2>/dev/null || date)"
+UTC_TIME="$(date -u '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || date -u)"
+TZ_FILE_CONTENT="$(cat "$TIMEZONE_FILE" 2>/dev/null || echo 'Etc/UTC')"
+
+cat <<EOF
+# [simulación] timedatectl (lectura de reloj/zona horaria; sin systemd-timesyncd)
+# Fuente: date, /etc/timezone (paquete tzdata). Sin sincronización NTP activa.
+      Hora local: ${LOCAL_TIME}
+      Hora UTC: ${UTC_TIME}
+        Zona horaria: ${TZ_FILE_CONTENT} (${TZ_FILE_CONTENT:+archivo presente;} definido en /etc/timezone)
+ Sincronización del reloj del sistema: no
+         Servicio NTP: inactivo (el contenedor comparte el reloj del host)
+  Ajuste del RTC: no disponible (requiere privilegios de hardware)
+  Impacto en correlación SOC: si el host y otros nodos usan husos distintos,
+  las marcas de tiempo de sus registros deben normalizarse a UTC antes de
+  correlacionar eventos entre máquinas.
+EOF

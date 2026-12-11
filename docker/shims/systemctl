@@ -1,0 +1,381 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# linux-incident-lab - Shim ligero de 'systemctl' (Nivel G5)
+# ==============================================================================
+# Permite investigar servicios unitarios sin ejecutar systemd real como PID 1
+# ni requerir --privileged en Docker. Lee archivos reales .service ubicados en
+# /etc/systemd/system/ y verifica procesos/PIDs reales en /run/systemd-sim/.
+# ==============================================================================
+
+set -u
+
+UNIT_DIRS=("/etc/systemd/system" "/lib/systemd/system")
+STATE_DIR="/run/systemd-sim"
+JOURNAL_DIR="/var/log/journal-sim"
+
+# Normalizar nombre de unidad (agrega .service si el usuario lo omite)
+normalize_unit() {
+    local name="$1"
+    if [[ "$name" != *.* ]]; then
+        echo "${name}.service"
+    else
+        echo "$name"
+    fi
+}
+
+# Localizar la ruta física del archivo .service
+find_unit_file() {
+    local unit
+    unit="$(normalize_unit "$1")"
+    local dir
+    for dir in "${UNIT_DIRS[@]}"; do
+        if [[ -f "${dir}/${unit}" ]]; then
+            echo "${dir}/${unit}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Leer una directiva simple de la sección [Unit] o [Service]
+read_unit_key() {
+    local file="$1"
+    local key="$2"
+    grep -E "^${key}=" "$file" 2>/dev/null | head -n 1 | cut -d'=' -f2-
+}
+
+# Verificar si el servicio está habilitado (enabled)
+is_unit_enabled() {
+    local unit
+    unit="$(normalize_unit "$1")"
+    if [[ -L "/etc/systemd/system/multi-user.target.wants/${unit}" ]] || \
+       [[ -f "${STATE_DIR}/${unit}.enabled" ]]; then
+        echo "enabled"
+        return 0
+    fi
+    echo "disabled"
+    return 1
+}
+
+# Verificar si el servicio tiene un proceso activo real
+get_unit_pid() {
+    local unit
+    unit="$(normalize_unit "$1")"
+    local pidfile="${STATE_DIR}/${unit}.pid"
+    if [[ -f "$pidfile" ]]; then
+        local pid
+        pid="$(tr -d '[:space:]' < "$pidfile" 2>/dev/null || true)"
+        if [[ -n "$pid" && "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+            echo "$pid"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+# Determinar estado textual del servicio
+get_unit_active_state() {
+    local unit
+    unit="$(normalize_unit "$1")"
+    if get_unit_pid "$unit" >/dev/null 2>&1; then
+        echo "active"
+        return 0
+    fi
+    if [[ -f "${STATE_DIR}/${unit}.failed" ]]; then
+        echo "failed"
+        return 3
+    fi
+    if [[ -f "${STATE_DIR}/${unit}.exited" ]]; then
+        echo "active"
+        return 0
+    fi
+    echo "inactive"
+    return 3
+}
+
+# Obtener memoria RSS real desde /proc/<pid>/status
+get_pid_memory() {
+    local pid="$1"
+    if [[ -r "/proc/${pid}/status" ]]; then
+        awk '/^VmRSS:/ {printf "%.1fM", $2/1024}' "/proc/${pid}/status" 2>/dev/null || echo "0.0M"
+    else
+        echo "N/A"
+    fi
+}
+
+# Listar todas las unidades .service disponibles
+cmd_list_units() {
+    local filter_state=""
+    local show_all=0
+    local arg
+    for arg in "$@"; do
+        case "$arg" in
+            --all|-a) show_all=1 ;;
+            --state=*) filter_state="${arg#--state=}" ;;
+        esac
+    done
+
+    printf "  %-34s %-7s %-10s %-10s %s\n" "UNIT" "LOAD" "ACTIVE" "SUB" "DESCRIPTION"
+
+    local seen=""
+    local dir file unit active sub desc
+    for dir in "${UNIT_DIRS[@]}"; do
+        [[ -d "$dir" ]] || continue
+        for file in "${dir}"/*.service; do
+            [[ -f "$file" ]] || continue
+            unit="$(basename "$file")"
+            if [[ "$seen" == *"|${unit}|"* ]]; then
+                continue
+            fi
+            seen="${seen}|${unit}|"
+
+            active="$(get_unit_active_state "$unit" || true)"
+            if [[ "$active" == "active" ]]; then
+                if [[ -f "${STATE_DIR}/${unit}.exited" ]]; then
+                    sub="exited"
+                else
+                    sub="running"
+                fi
+            elif [[ "$active" == "failed" ]]; then
+                sub="failed"
+            else
+                sub="dead"
+            fi
+
+            if [[ -n "$filter_state" && "$active" != "$filter_state" && "$sub" != "$filter_state" ]]; then
+                continue
+            fi
+            if [[ $show_all -eq 0 && "$active" == "inactive" && -z "$filter_state" ]]; then
+                continue
+            fi
+
+            desc="$(read_unit_key "$file" "Description")"
+            [[ -z "$desc" ]] && desc="$unit"
+
+            printf "  %-34s %-7s %-10s %-10s %s\n" "$unit" "loaded" "$active" "$sub" "$desc"
+        done
+    done
+    echo ""
+    echo "Mostrando unidades cargadas en el entorno del servidor."
+}
+
+# Listar archivos de unidad y su estado enabled/disabled
+cmd_get_default() {
+    echo "multi-user.target"
+}
+
+cmd_list_unit_files() {
+    printf "%-36s %-12s %-12s\n" "UNIT FILE" "STATE" "PRESET"
+    local seen=""
+    local dir file unit enabled
+    for dir in "${UNIT_DIRS[@]}"; do
+        [[ -d "$dir" ]] || continue
+        for file in "${dir}"/*.service; do
+            [[ -f "$file" ]] || continue
+            unit="$(basename "$file")"
+            [[ "$seen" == *"|${unit}|"* ]] && continue
+            seen="${seen}|${unit}|"
+            enabled="$(is_unit_enabled "$unit" || true)"
+            printf "%-36s %-12s %-12s\n" "$unit" "$enabled" "enabled"
+        done
+    done
+}
+
+# Mostrar estado detallado estilo systemd
+cmd_status() {
+    if [[ $# -eq 0 ]]; then
+        cmd_list_units --all
+        return 0
+    fi
+
+    local unit file
+    unit="$(normalize_unit "$1")"
+    if ! file="$(find_unit_file "$unit")"; then
+        echo "Unit ${unit} could not be found." >&2
+        return 4
+    fi
+
+    local desc exec_start user_name enabled active sub pid mem since_ts
+    desc="$(read_unit_key "$file" "Description")"
+    [[ -z "$desc" ]] && desc="$unit"
+    exec_start="$(read_unit_key "$file" "ExecStart")"
+    user_name="$(read_unit_key "$file" "User")"
+    [[ -z "$user_name" ]] && user_name="root"
+    enabled="$(is_unit_enabled "$unit" || true)"
+    active="$(get_unit_active_state "$unit" || true)"
+
+    since_ts="$(cat "${STATE_DIR}/${unit}.since" 2>/dev/null || date '+%a %Y-%m-%d %H:%M:%S UTC')"
+
+    local bullet="●"
+    if [[ "$active" == "active" ]]; then
+        if [[ -f "${STATE_DIR}/${unit}.exited" ]]; then
+            sub="exited"
+        else
+            sub="running"
+        fi
+    elif [[ "$active" == "failed" ]]; then
+        sub="failed"
+        bullet="×"
+    else
+        sub="dead"
+        bullet="○"
+    fi
+
+    echo "${bullet} ${unit} - ${desc}"
+    echo "     Loaded: loaded (${file}; ${enabled}; preset: enabled)"
+    echo "     Active: ${active} (${sub}) since ${since_ts}"
+
+    if pid="$(get_unit_pid "$unit" 2>/dev/null)"; then
+        mem="$(get_pid_memory "$pid")"
+        echo "   Main PID: ${pid} ($(ps -p "$pid" -o comm= 2>/dev/null || echo 'worker'))"
+        echo "      Tasks: 1 (limit: 128)"
+        echo "     Memory: ${mem}"
+        echo "        CPU: $(ps -p "$pid" -o time= 2>/dev/null || echo '00:00:00')"
+        echo "     CGroup: /system.slice/${unit}"
+        echo "             └─${pid} $(ps -p "$pid" -o args= 2>/dev/null || echo "$exec_start")"
+    else
+        echo "    Process: ExecStart=${exec_start} (User=${user_name})"
+    fi
+
+    # Mostrar las últimas 5 líneas de registro asociadas a la unidad
+    local log_file="${JOURNAL_DIR}/${unit}.log"
+    if [[ -f "$log_file" ]]; then
+        echo ""
+        tail -n 5 "$log_file"
+    fi
+
+    [[ "$active" == "active" ]] && return 0 || return 3
+}
+
+# Imprimir contenido de la unidad (.service)
+cmd_cat() {
+    if [[ $# -eq 0 ]]; then
+        echo "Se requiere especificar una unidad." >&2
+        return 1
+    fi
+    local unit file
+    unit="$(normalize_unit "$1")"
+    if ! file="$(find_unit_file "$unit")"; then
+        echo "No files found for ${unit}." >&2
+        return 1
+    fi
+    echo "# ${file}"
+    cat "$file"
+}
+
+# Control básico start/stop/restart (solo permitido a root)
+cmd_control() {
+    local action="$1"
+    local raw_unit="${2:-}"
+    if [[ $EUID -ne 0 ]]; then
+        echo "Interactive authentication required (permiso denegado para usuario sin privilegios)." >&2
+        return 1
+    fi
+    if [[ -z "$raw_unit" ]]; then
+        echo "Uso: systemctl ${action} <unidad>" >&2
+        return 1
+    fi
+    local unit file
+    unit="$(normalize_unit "$raw_unit")"
+    if ! file="$(find_unit_file "$unit")"; then
+        echo "Failed to ${action} ${unit}: Unit ${unit} not found." >&2
+        return 5
+    fi
+
+    local exec_start run_user
+    exec_start="$(read_unit_key "$file" "ExecStart")"
+    run_user="$(read_unit_key "$file" "User")"
+    [[ -z "$run_user" ]] && run_user="root"
+
+    case "$action" in
+        stop)
+            local pid
+            if pid="$(get_unit_pid "$unit" 2>/dev/null)"; then
+                kill "$pid" 2>/dev/null || true
+                rm -f "${STATE_DIR}/${unit}.pid"
+            fi
+            rm -f "${STATE_DIR}/${unit}.exited" "${STATE_DIR}/${unit}.failed"
+            printf "%s %s systemd[1]: Stopped %s.\n" "$(date '+%b %e %H:%M:%S')" "$(hostname)" "$unit" >> "${JOURNAL_DIR}/${unit}.log"
+            ;;
+        start)
+            if get_unit_pid "$unit" >/dev/null 2>&1; then
+                return 0
+            fi
+            local svc_type
+            svc_type="$(read_unit_key "$file" "Type")"
+            date '+%a %Y-%m-%d %H:%M:%S UTC' > "${STATE_DIR}/${unit}.since"
+            if [[ "$svc_type" == "oneshot" ]]; then
+                su -s /bin/sh "$run_user" -c "$exec_start" >/dev/null 2>&1 || true
+                touch "${STATE_DIR}/${unit}.exited"
+            else
+                if [[ "$run_user" == "root" ]]; then
+                    nohup bash -c "exec ${exec_start}" >> "${JOURNAL_DIR}/${unit}.log" 2>&1 </dev/null &
+                else
+                    nohup su -s /bin/sh "$run_user" -c "exec ${exec_start}" >> "${JOURNAL_DIR}/${unit}.log" 2>&1 </dev/null &
+                fi
+                echo $! > "${STATE_DIR}/${unit}.pid"
+            fi
+            printf "%s %s systemd[1]: Started %s.\n" "$(date '+%b %e %H:%M:%S')" "$(hostname)" "$unit" >> "${JOURNAL_DIR}/${unit}.log"
+            ;;
+        restart)
+            cmd_control stop "$unit"
+            sleep 0.2
+            cmd_control start "$unit"
+            ;;
+    esac
+}
+
+# Parseo principal de subcomandos
+if [[ $# -eq 0 ]]; then
+    cmd_list_units
+    exit 0
+fi
+
+SUBCMD="$1"
+shift || true
+
+case "$SUBCMD" in
+    list-units)
+        cmd_list_units "$@"
+        ;;
+    list-unit-files)
+        cmd_list_unit_files "$@"
+        ;;
+    status)
+        cmd_status "$@"
+        ;;
+    is-active)
+        if [[ $# -eq 0 ]]; then
+            echo "unknown"
+            exit 4
+        fi
+        get_unit_active_state "$1"
+        ;;
+    is-enabled)
+        if [[ $# -eq 0 ]]; then
+            echo "unknown"
+            exit 1
+        fi
+        is_unit_enabled "$1"
+        ;;
+    cat)
+        cmd_cat "$@"
+        ;;
+    get-default)
+        cmd_get_default
+        ;;
+    start|stop|restart)
+        cmd_control "$SUBCMD" "${1:-}"
+        ;;
+    --type=*)
+        cmd_list_units "$SUBCMD" "$@"
+        ;;
+    --help|-h)
+        echo "Uso: systemctl [COMANDO] [UNIDAD]"
+        echo "Comandos disponibles: list-units, list-unit-files, status, is-active, is-enabled, cat, start, stop, restart"
+        ;;
+    *)
+        echo "Subcomando no soportado en este entorno: ${SUBCMD}" >&2
+        exit 1
+        ;;
+esac

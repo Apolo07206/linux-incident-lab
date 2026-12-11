@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# linux-incident-lab - Shim de solo lectura de 'hostnamectl' (Simulación G2)
+# ==============================================================================
+# El contenedor no ejecuta systemd como PID 1, por lo que el binario real de
+# hostnamectl (paquete systemd) no está disponible. Este shim es una
+# SIMULACIÓN DE LECTURA: únicamente consulta archivos de configuración estática
+# (/etc/hostname, /etc/os-release) y el kernel compartido con el host. No
+# modifica el sistema ni requiere privilegios.
+set -u
+
+HOSTNAME_FILE="/etc/hostname"
+OS_RELEASE="/etc/os-release"
+KERNEL_RELEASE="$(uname -r 2>/dev/null || echo 'desconocido')"
+KERNEL_VERSION="$(uname -v 2>/dev/null || echo 'desconocido')"
+MACHINE="$(uname -m 2>/dev/null || echo 'desconocido')"
+
+static_hostname="$(cat "$HOSTNAME_FILE" 2>/dev/null || echo 'srv-ops-01')"
+pretty_name="$(grep -E '^PRETTY_NAME=' "$OS_RELEASE" 2>/dev/null | cut -d= -f2 | tr -d '"' || echo 'Debian GNU/Linux')"
+
+cat <<EOF
+# [simulación] hostnamectl (lectura de configuración estática; sin systemd PID 1)
+# Fuente: /etc/hostname, /etc/os-release, uname (kernel compartido con el host)
+Static hostname: ${static_hostname}
+         Icon name: container
+           Chassis: container
+  Operating System: ${pretty_name}
+          Kernel: ${KERNEL_RELEASE}
+              (#${KERNEL_VERSION})
+    Architecture: ${MACHINE}
+      Virtualización: contenedor Linux
+  Nota de laboratorio: el kernel mostrado es el del host Lubuntu; el contenedor
+  no posee kernel propio, ni /boot, ni gestor de arranque propio (ver módulo G8).
+EOF

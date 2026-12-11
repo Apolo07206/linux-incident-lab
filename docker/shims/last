@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# linux-incident-lab - Shim de 'last' (Simulación de solo lectura, G7)
+# ==============================================================================
+# Reconstruye sesiones exitosas a partir de /var/log/auth.log porque el
+# contenedor no mantiene un fichero wtmp real de inicios de sesión. Es una
+# SIMULACIÓN: las filas se derivan de eventos "Accepted" de auth.log. En un
+# servidor real, last lee /var/log/wtmp.
+set -u
+
+AUTH_LOG="/var/log/auth.log"
+
+echo "# [simulación] last (reconstruido desde /var/log/auth.log; sin wtmp real)"
+echo "nombre_usuario  terminal        origen                inicio_de_sesión"
+echo "--------------------------------------------------------------------------"
+
+if [[ -f "$AUTH_LOG" ]]; then
+    grep -E "Accepted (publickey|password) for " "$AUTH_LOG" 2>/dev/null | while read -r line; do
+        user="$(printf '%s\n' "$line" | sed -E 's/.*for ([^ ]+) from.*/\1/')"
+        host="$(printf '%s\n' "$line" | sed -E 's/.*from ([^ ]+) port.*/\1/')"
+        ts="$(printf '%s\n' "$line" | awk '{print $1, $2, $3}')"
+        [[ -z "$host" || "$host" == "$user" ]] && host="local"
+        printf '%-14s %-16s %-20s %s\n' "$user" "pts/0" "$host" "$ts"
+    done
+fi
+echo "-- Fin de la lista simulada de sesiones --"

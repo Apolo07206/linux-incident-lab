@@ -1,0 +1,53 @@
+# ==============================================================================
+# linux-incident-lab - Exclusiones de Git
+# ==============================================================================
+# Este archivo debe ser autosuficiente: si linux-incident-lab se publica como
+# repositorio propio en GitHub, estos datos locales NUNCA deben subirse.
+
+# Configuración local con credenciales o IPs privadas del usuario
+config/lab.conf
+
+# Entorno local con secretos (nunca subir; la plantilla sí se versiona)
+.env
+.env.*
+!.env.example
+
+# Directorio de ejecución local (claves SSH, staging efímero y manifiesto del host)
+runtime/*
+!runtime/.gitkeep
+
+# Claves privadas, certificados y archivos de autorización SSH
+*.key
+*.pem
+*.pub
+id_ed25519*
+id_rsa*
+authorized_keys
+
+# Modelos locales de IA y binarios externos (pesados)
+*.gguf
+*.bin
+*.safetensors
+models/
+llm/
+
+# Entornos virtuales y cachés de Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Registros de ejecución y residuos de pruebas
+*.log
+staging/
+
+# Archivos temporales, respaldos de editores y sistema operativo
+*.tmp
+*.bak
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
