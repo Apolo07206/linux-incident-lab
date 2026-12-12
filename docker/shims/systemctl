@@ -286,12 +286,22 @@ cmd_control() {
     exec_start="$(read_unit_key "$file" "ExecStart")"
     run_user="$(read_unit_key "$file" "User")"
     [[ -z "$run_user" ]] && run_user="root"
+    mkdir -p "$STATE_DIR" "$JOURNAL_DIR"
 
     case "$action" in
         stop)
             local pid
             if pid="$(get_unit_pid "$unit" 2>/dev/null)"; then
                 kill "$pid" 2>/dev/null || true
+                local waited=0
+                while kill -0 "$pid" 2>/dev/null && [[ $waited -lt 30 ]]; do
+                    sleep 0.1
+                    waited=$((waited + 1))
+                done
+                if kill -0 "$pid" 2>/dev/null; then
+                    kill -9 "$pid" 2>/dev/null || true
+                    sleep 0.1
+                fi
                 rm -f "${STATE_DIR}/${unit}.pid"
             fi
             rm -f "${STATE_DIR}/${unit}.exited" "${STATE_DIR}/${unit}.failed"
@@ -301,11 +311,22 @@ cmd_control() {
             if get_unit_pid "$unit" >/dev/null 2>&1; then
                 return 0
             fi
+            rm -f "${STATE_DIR}/${unit}.failed" "${STATE_DIR}/${unit}.exited"
             local svc_type
             svc_type="$(read_unit_key "$file" "Type")"
             date '+%a %Y-%m-%d %H:%M:%S UTC' > "${STATE_DIR}/${unit}.since"
             if [[ "$svc_type" == "oneshot" ]]; then
-                su -s /bin/sh "$run_user" -c "$exec_start" >/dev/null 2>&1 || true
+                local rc=0
+                if [[ "$run_user" == "root" ]]; then
+                    timeout 30 bash -c "$exec_start" >> "${JOURNAL_DIR}/${unit}.log" 2>&1 || rc=$?
+                else
+                    timeout 30 su -s /bin/sh "$run_user" -c "$exec_start" >> "${JOURNAL_DIR}/${unit}.log" 2>&1 || rc=$?
+                fi
+                if [[ $rc -ne 0 ]]; then
+                    touch "${STATE_DIR}/${unit}.failed"
+                    printf "%s %s systemd[1]: %s: Main process exited, code=exited, status=%s/FAILURE\n" "$(date '+%b %e %H:%M:%S')" "$(hostname)" "$unit" "$rc" >> "${JOURNAL_DIR}/${unit}.log"
+                    return "$rc"
+                fi
                 touch "${STATE_DIR}/${unit}.exited"
             else
                 if [[ "$run_user" == "root" ]]; then
@@ -313,7 +334,15 @@ cmd_control() {
                 else
                     nohup su -s /bin/sh "$run_user" -c "exec ${exec_start}" >> "${JOURNAL_DIR}/${unit}.log" 2>&1 </dev/null &
                 fi
-                echo $! > "${STATE_DIR}/${unit}.pid"
+                local new_pid=$!
+                echo "$new_pid" > "${STATE_DIR}/${unit}.pid"
+                sleep 0.2
+                if ! kill -0 "$new_pid" 2>/dev/null; then
+                    rm -f "${STATE_DIR}/${unit}.pid"
+                    touch "${STATE_DIR}/${unit}.failed"
+                    printf "%s %s systemd[1]: Failed to start %s (proceso terminó prematuramente).\n" "$(date '+%b %e %H:%M:%S')" "$(hostname)" "$unit" >> "${JOURNAL_DIR}/${unit}.log"
+                    return 1
+                fi
             fi
             printf "%s %s systemd[1]: Started %s.\n" "$(date '+%b %e %H:%M:%S')" "$(hostname)" "$unit" >> "${JOURNAL_DIR}/${unit}.log"
             ;;

@@ -18,11 +18,19 @@ if [[ $EUID -ne 0 ]]; then
     exit 1
 fi
 
-if ! findmnt "$MNT" >/dev/null 2>&1; then
+if ! findmnt -n "$MNT" >/dev/null 2>&1; then
     echo "[i] No hay montaje activo en ${MNT}."
     exit 0
 fi
 
 echo "[*] Desmontando ${MNT}..."
-umount "$MNT"
+if ! timeout 15 umount "$MNT"; then
+    echo "[!] No se pudo desmontar ${MNT} (posible recurso ocupado o bloqueo de I/O)." >&2
+    if command -v lsof >/dev/null 2>&1; then
+        lsof +f -- "$MNT" >&2 || true
+    elif command -v fuser >/dev/null 2>&1; then
+        fuser -vm "$MNT" >&2 || true
+    fi
+    exit 1
+fi
 echo "[+] Desmontado completado."

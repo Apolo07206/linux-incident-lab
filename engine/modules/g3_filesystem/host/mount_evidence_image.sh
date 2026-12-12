@@ -31,10 +31,24 @@ if [[ $EUID -ne 0 ]]; then
     exit 1
 fi
 
+case "$MNT" in
+    /|/bin|/boot|/dev|/etc|/lib|/lib64|/proc|/root|/run|/sbin|/sys|/usr|/var)
+        echo "[!] Error: ruta de montaje no segura '${MNT}'." >&2
+        exit 1
+        ;;
+esac
+
 mkdir -p "$MNT"
 
+if findmnt -n "$MNT" >/dev/null 2>&1; then
+    echo "[i] Ya existe un montaje activo en ${MNT}:"
+    findmnt -no TARGET,SOURCE,FSTYPE,OPTIONS "$MNT" || true
+    echo "[i] Desmonta primero con umount_evidence_image.sh si deseas reemplazarlo."
+    exit 0
+fi
+
 echo "[*] Montando imagen de evidencia (solo lectura) en ${MNT}..."
-mount -o ro,loop,noexec,nodev,nosuid "$IMG" "$MNT"
+timeout 15 mount -o ro,loop,noexec,nodev,nosuid "$IMG" "$MNT"
 
 echo "[+] Montado completado. Verificación del montaje:"
 findmnt "$MNT" || true

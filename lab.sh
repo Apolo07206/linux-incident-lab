@@ -106,6 +106,28 @@ show_help() {
     echo "Uso: $0 [--start facil|medio|dificil | --stop | --status | --help]"
 }
 
+show_ascii_banner() {
+    cat <<'BANNER'
+      .ed"""" """$$$$be.
+    -"           ^""**$$$e.
+  ."                   '$$$c
+ /                      "4$$b
+d  3                      $$$$
+$  *                   .$$$$$$
+.$  ^c           $$$$$e$$$$$$$$.
+d$L  4.         4$$$$$$$$$$$$$$b
+$$$$b ^ceeeee.  4$$ECL.F*$$$$$$$
+$$$$P d$$$$F $ $$$$$$$$$- $$$$$$
+3$$$F "$$$$b   $"$$$$$$$  $$$$*"      [ linux-incident-lab :: SOC L1 ]
+ $$P"  "$$b   .$ $$$$$...e$$           [   srv-ops-01 | Blue Team   ]
+  *c    ..    $$ 3$$$$$$$$$$eF
+    %ce""    $$$  $$$$$$$$$$*
+     *$e.    *** d$$$$$"L$$
+      $$$      4J$$$$$% $$$
+     $"'$=e....$*$$**$cz$$"
+BANNER
+}
+
 # Detectar IP LAN principal de Lubuntu cuando LAB_SSH_BIND_IP="AUTO"
 resolve_bind_ip() {
     local cfg_ip="${LAB_SSH_BIND_IP:-AUTO}"
@@ -278,6 +300,7 @@ launch_scenario() {
     bind_ip="$(resolve_bind_ip)"
 
     echo ""
+    show_ascii_banner
     echo "[*] Limpiando instancia previa..."
     bash "${BASE_DIR}/engine/cleanup.sh"
 
@@ -468,6 +491,7 @@ menu_difficulty() {
 
 interactive_menu() {
     load_config optional
+    show_ascii_banner
     while true; do
         echo ""
         echo "=========================================="

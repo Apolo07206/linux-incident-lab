@@ -34,10 +34,23 @@ catalog_01_emit() {
 # --- [PROC-01] Proceso sospechoso (${worker_tag}) ---
 cat <<'PYWORKER' > "${script_path}"
 #!/usr/bin/env python3
-import time, os
+import signal
+import time
+
+running = True
+
+
+def _stop(_signum, _frame):
+    global running
+    running = False
+
+
+signal.signal(signal.SIGTERM, _stop)
+signal.signal(signal.SIGINT, _stop)
+
 # Trabajador de simulación benigno (no realiza acciones de red ni destructivas)
-while True:
-    time.sleep(30)
+while running:
+    time.sleep(1)
 PYWORKER
 chown ${owner_user}:${owner_user} "${script_path}"
 chmod 750 "${script_path}"

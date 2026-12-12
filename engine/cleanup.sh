@@ -19,14 +19,30 @@ fi
 
 CONTAINER_NAME="${LAB_CONTAINER_NAME:-linux-incident-lab}"
 STAGING_DIR="${BASE_DIR}/runtime/staging"
+ENGINE_LOG_DIR="${BASE_DIR}/runtime/logs"
+ENGINE_LOG_FILE="${ENGINE_LOG_DIR}/lab-engine.log"
+
+mkdir -p "$ENGINE_LOG_DIR"
+log_engine() {
+    printf '%s [cleanup] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$ENGINE_LOG_FILE"
+}
 
 echo "[*] Iniciando limpieza segura de ${CONTAINER_NAME}..."
+log_engine "Iniciando limpieza de contenedor=${CONTAINER_NAME}"
 
 if command -v docker >/dev/null 2>&1; then
-    if docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
-        docker stop "$CONTAINER_NAME" >/dev/null 2>&1 || true
-        docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+    if timeout 10 docker ps -a --format '{{.Names}}' 2>>"$ENGINE_LOG_FILE" | grep -qx "$CONTAINER_NAME"; then
+        if ! timeout 15 docker stop -t 5 "$CONTAINER_NAME" >/dev/null 2>>"$ENGINE_LOG_FILE"; then
+            echo "[!] Aviso: docker stop devolvió error o timeout; intentando eliminación forzada." >&2
+            log_engine "WARN: docker stop falló o agotó tiempo para ${CONTAINER_NAME}"
+        fi
+        if ! timeout 15 docker rm -f "$CONTAINER_NAME" >/dev/null 2>>"$ENGINE_LOG_FILE"; then
+            echo "[!] Error: no se pudo eliminar el contenedor '${CONTAINER_NAME}'. Revisa ${ENGINE_LOG_FILE}." >&2
+            log_engine "ERROR: docker rm -f falló para ${CONTAINER_NAME}"
+            exit 1
+        fi
         echo "[+] Contenedor '${CONTAINER_NAME}' detenido y eliminado."
+        log_engine "Contenedor ${CONTAINER_NAME} detenido y eliminado."
     else
         echo "[i] No hay contenedores activos con el nombre '${CONTAINER_NAME}'."
     fi

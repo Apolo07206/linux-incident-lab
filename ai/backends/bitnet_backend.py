@@ -2,7 +2,9 @@
 """Adaptador opcional para Microsoft BitNet.cpp en CPU (requiere AVX2 o NEON y RAM suficiente)."""
 
 import os
+import signal
 import subprocess
+import sys
 from pathlib import Path
 from typing import Optional, Dict, Any
 
@@ -66,19 +68,26 @@ def generate_with_bitnet(
             cmd,
             cwd=bitnet_dir,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             text=True,
+            start_new_session=True,
         )
-        stdout, _ = proc.communicate(timeout=timeout_sec)
+        stdout, stderr = proc.communicate(timeout=timeout_sec)
         if proc.returncode != 0 or not stdout:
+            err_msg = (stderr or "").strip().splitlines()[-1:] or ["sin detalle"]
+            print(f"[bitnet_backend] falló (rc={proc.returncode}): {err_msg[0]}", file=sys.stderr)
             return None
         return stdout.strip()
-    except Exception:
+    except subprocess.TimeoutExpired:
+        print(f"[bitnet_backend] timeout tras {timeout_sec}s; pasando a respaldo.", file=sys.stderr)
+        return None
+    except Exception as exc:
+        print(f"[bitnet_backend] error ejecutando backend: {exc}", file=sys.stderr)
         return None
     finally:
         if proc is not None and proc.poll() is None:
             try:
-                proc.kill()
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
                 proc.wait(timeout=3)
             except Exception:
                 pass

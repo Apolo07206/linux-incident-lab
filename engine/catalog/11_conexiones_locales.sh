@@ -32,17 +32,51 @@ catalog_11_emit() {
 # --- [NET-01] Listener TCP local inesperado (127.0.0.1:${port_num}) ---
 cat <<'SOCKEOF' > "${sock_script}"
 #!/usr/bin/env python3
+import signal
 import socket
+import time
+
+running = True
+
+
+def _stop(_signum, _frame):
+    global running
+    running = False
+
+
+signal.signal(signal.SIGTERM, _stop)
+signal.signal(signal.SIGINT, _stop)
+
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.settimeout(1.0)
 s.bind(("127.0.0.1", ${port_num}))
 s.listen(2)
-while True:
+
+errors = 0
+try:
+    while running:
+        try:
+            conn, _ = s.accept()
+            errors = 0
+            try:
+                conn.settimeout(2.0)
+                conn.sendall(b"OK\n")
+            finally:
+                conn.close()
+        except socket.timeout:
+            continue
+        except OSError:
+            if not running:
+                break
+            errors += 1
+            if errors >= 10:
+                break
+            time.sleep(0.5)
+finally:
     try:
-        conn, _ = s.accept()
-        conn.sendall(b"OK\n")
-        conn.close()
-    except Exception:
+        s.close()
+    except OSError:
         pass
 SOCKEOF
 chown ${bind_user}:${bind_user} "${sock_script}"

@@ -19,8 +19,10 @@ SSH_KEY_ONLY="${LAB_SSH_KEY_ONLY:-false}"
 STATE_DIR="/run/systemd-sim"
 JOURNAL_DIR="/var/log/journal-sim"
 HOST_KEYS_DIR="/etc/ssh/host_keys_persist"
+ENGINE_LOG_DIR="/run/lab-engine"
 
-mkdir -p "$STATE_DIR" "$JOURNAL_DIR" /var/run/sshd /var/log
+mkdir -p "$STATE_DIR" "$JOURNAL_DIR" "$ENGINE_LOG_DIR" /var/run/sshd /var/log
+chmod 700 "$ENGINE_LOG_DIR"
 
 # ------------------------------------------------------------------------------
 # 1. Claves SSH persistentes (evita alertas de fingerprint en la máquina Acer)
@@ -87,82 +89,138 @@ fi
 # ------------------------------------------------------------------------------
 cat <<'PYEOF' > /usr/local/sbin/syslog_sim.py
 #!/usr/bin/env python3
+import datetime
 import os
 import re
+import signal
 import socket
-import datetime
+import sys
 
 SOCK_PATH = "/dev/log"
+running = True
+
+
+def _handle_stop(signum, _frame):
+    global running
+    running = False
+
+
+signal.signal(signal.SIGTERM, _handle_stop)
+signal.signal(signal.SIGINT, _handle_stop)
+
 if os.path.exists(SOCK_PATH):
     os.unlink(SOCK_PATH)
 
 sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
 sock.bind(SOCK_PATH)
+sock.settimeout(1.0)
 os.chmod(SOCK_PATH, 0o666)
 
 host = socket.gethostname()
+consecutive_errors = 0
 
-while True:
-    try:
-        data, _ = sock.recvfrom(4096)
-        msg = data.decode("utf-8", errors="replace").strip("\x00\r\n ")
-        # Extraer prioridad RFC3164 <PRI> si existe
-        pri = 13
-        if msg.startswith("<") and ">" in msg[:6]:
-            idx = msg.find(">")
-            try:
-                pri = int(msg[1:idx])
-            except ValueError:
-                pri = 13
-            msg = msg[idx + 1:].strip()
+try:
+    while running:
+        try:
+            data, _ = sock.recvfrom(4096)
+            consecutive_errors = 0
+            msg = data.decode("utf-8", errors="replace").strip("\x00\r\n ")
+            if not msg:
+                continue
+            # Extraer prioridad RFC3164 <PRI> si existe
+            pri = 13
+            if msg.startswith("<") and ">" in msg[:6]:
+                idx = msg.find(">")
+                try:
+                    pri = int(msg[1:idx])
+                except ValueError:
+                    pri = 13
+                msg = msg[idx + 1:].strip()
 
-        facility = pri >> 3
-        ts = datetime.datetime.now().strftime("%b %e %H:%M:%S")
-        # glibc syslog() (logger, PAM, sshd) envía "ts ident[pid]: texto" dentro
-        # del propio datagrama. Si msg ya trae marca de tiempo, reutilizarla y
-        # conservar un único timestamp por línea (formato tipo rsyslog real).
-        m = re.match(
-            r"^([A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})\s+(\S+):\s?(.*)$",
-            msg,
-            re.DOTALL,
-        )
-        if m:
-            line = f"{m.group(1)} {host} {m.group(2)}: {m.group(3)}".rstrip() + "\n"
-        else:
-            line = f"{ts} {host} {msg}\n"
+            facility = pri >> 3
+            ts = datetime.datetime.now().strftime("%b %e %H:%M:%S")
+            # glibc syslog() (logger, PAM, sshd) envía "ts ident[pid]: texto" dentro
+            # del propio datagrama. Si msg ya trae marca de tiempo, reutilizarla y
+            # conservar un único timestamp por línea (formato tipo rsyslog real).
+            m = re.match(
+                r"^([A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})\s+(\S+):\s?(.*)$",
+                msg,
+                re.DOTALL,
+            )
+            if m:
+                line = f"{m.group(1)} {host} {m.group(2)}: {m.group(3)}".rstrip() + "\n"
+            else:
+                line = f"{ts} {host} {msg}\n"
 
-        # Facility 4 (auth) y 10 (authpriv) -> auth.log + ssh/sudo journal
-        if facility in (4, 10):
-            with open("/var/log/auth.log", "a", encoding="utf-8") as f:
-                f.write(line)
-            if "sshd" in msg:
-                # En journal-sim se conserva la prioridad real [P=N] al final
-                # de la linea para que journalctl -p filtre como en el sistema
-                # real (0=emerg .. 7=debug). auth.log/syslog van sin marcador.
-                with open("/var/log/journal-sim/ssh.service.log", "a", encoding="utf-8") as f:
+            # Facility 4 (auth) y 10 (authpriv) -> auth.log + ssh/sudo journal
+            if facility in (4, 10):
+                with open("/var/log/auth.log", "a", encoding="utf-8") as f:
+                    f.write(line)
+                if "sshd" in msg:
+                    # En journal-sim se conserva la prioridad real [P=N] al final
+                    # de la linea para que journalctl -p filtre como en el sistema
+                    # real (0=emerg .. 7=debug). auth.log/syslog van sin marcador.
+                    with open("/var/log/journal-sim/ssh.service.log", "a", encoding="utf-8") as f:
+                        f.write(line.rstrip("\n") + f" [P={pri & 7}]\n")
+            # Facility 9 (cron)
+            elif facility == 9 or "CRON" in msg:
+                with open("/var/log/cron.log", "a", encoding="utf-8") as f:
+                    f.write(line)
+                with open("/var/log/journal-sim/cron.service.log", "a", encoding="utf-8") as f:
                     f.write(line.rstrip("\n") + f" [P={pri & 7}]\n")
-        # Facility 9 (cron)
-        elif facility == 9 or "CRON" in msg:
-            with open("/var/log/cron.log", "a", encoding="utf-8") as f:
-                f.write(line)
-            with open("/var/log/journal-sim/cron.service.log", "a", encoding="utf-8") as f:
-                f.write(line.rstrip("\n") + f" [P={pri & 7}]\n")
 
-        with open("/var/log/syslog", "a", encoding="utf-8") as f:
-            f.write(line)
-    except Exception:
+            with open("/var/log/syslog", "a", encoding="utf-8") as f:
+                f.write(line)
+        except socket.timeout:
+            continue
+        except OSError as exc:
+            if not running:
+                break
+            consecutive_errors += 1
+            print(f"[syslog_sim] error de socket/E-S: {exc}", file=sys.stderr, flush=True)
+            if consecutive_errors >= 20:
+                print("[syslog_sim] demasiados errores consecutivos; deteniendo colector.", file=sys.stderr, flush=True)
+                break
+        except Exception as exc:
+            consecutive_errors += 1
+            print(f"[syslog_sim] error procesando datagrama: {exc}", file=sys.stderr, flush=True)
+            if consecutive_errors >= 20:
+                break
+finally:
+    try:
+        sock.close()
+    except OSError:
+        pass
+    try:
+        if os.path.exists(SOCK_PATH):
+            os.unlink(SOCK_PATH)
+    except OSError:
         pass
 PYEOF
 chmod 750 /usr/local/sbin/syslog_sim.py
 
-python3 /usr/local/sbin/syslog_sim.py &
+python3 /usr/local/sbin/syslog_sim.py 2>"${ENGINE_LOG_DIR}/syslog_sim.err" &
 SYSLOG_PID=$!
 
-# Esperar brevemente a que /dev/log exista antes de arrancar daemons
-for _ in 1 2 3 4 5; do
-    [[ -S /dev/log ]] && break
+# Esperar a que /dev/log exista y comprobar que syslog_sim siga vivo
+SYSLOG_READY=0
+for _ in $(seq 1 20); do
+    if ! kill -0 "$SYSLOG_PID" 2>/dev/null; then
+        echo "[!] Error: syslog_sim.py terminó inesperadamente al iniciar." >&2
+        cat "${ENGINE_LOG_DIR}/syslog_sim.err" >&2 || true
+        exit 1
+    fi
+    if [[ -S /dev/log ]]; then
+        SYSLOG_READY=1
+        break
+    fi
     sleep 0.1
 done
+if [[ "$SYSLOG_READY" -ne 1 ]]; then
+    echo "[!] Error: timeout esperando el socket /dev/log de syslog_sim.py." >&2
+    cat "${ENGINE_LOG_DIR}/syslog_sim.err" >&2 || true
+    exit 1
+fi
 
 # ------------------------------------------------------------------------------
 # 4. Servicios y actividad legítima base del servidor (ruido normal realista)
@@ -223,18 +281,48 @@ EOF
 cat <<'EOF' > /opt/servicios/inventario/app_inventario.py
 #!/usr/bin/env python3
 import http.server
+import signal
 import socketserver
+import sys
+
+running = True
+
+
+def _handle_stop(_signum, _frame):
+    global running
+    running = False
+
+
+signal.signal(signal.SIGTERM, _handle_stop)
+signal.signal(signal.SIGINT, _handle_stop)
+
+
+class ReusableTCPServer(socketserver.TCPServer):
+    allow_reuse_address = True
+    timeout = 1.0
+
+    def handle_error(self, request, client_address):
+        print(f"[app_inventario] error atendiendo a {client_address}", file=sys.stderr, flush=True)
+
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.request.settimeout(5.0)
+
     def do_GET(self):
         self.send_response(200)
+        self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(b'{"status":"ok","service":"inventario-interno"}\n')
+
     def log_message(self, format, *args):
         return
 
-with socketserver.TCPServer(("127.0.0.1", 8080), Handler) as httpd:
-    httpd.serve_forever()
+
+with ReusableTCPServer(("127.0.0.1", 8080), Handler) as httpd:
+    while running:
+        httpd.handle_request()
 EOF
 chmod 755 /opt/servicios/inventario/app_inventario.py
 
@@ -308,9 +396,20 @@ ${NOW_TS} ${HOST_SHORT} respaldo_diario.sh[142]: Verificación completada sin no
 ${NOW_TS} ${HOST_SHORT} systemd[1]: Finished Verificación programada de respaldos locales.
 EOF
 
+engine_log() {
+    printf '%s [entrypoint] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "${ENGINE_LOG_DIR}/entrypoint.log"
+}
+
 # Arrancar servicio legítimo inventario-api y respaldo-diario mediante nuestro shim
-/usr/local/bin/systemctl start inventario-api.service
-/usr/local/bin/systemctl start respaldo-diario.service
+if ! /usr/local/bin/systemctl start inventario-api.service; then
+    engine_log "ERROR: fallo al iniciar inventario-api.service (exit=$?)"
+    echo "[!] Error iniciando inventario-api.service" >&2
+    exit 1
+fi
+if ! /usr/local/bin/systemctl start respaldo-diario.service; then
+    engine_log "WARN: respaldo-diario.service devolvió error en arranque inicial"
+fi
+engine_log "Servicios base iniciados (inventario-api, respaldo-diario)."
 
 # ------------------------------------------------------------------------------
 # 5. Arrancar cron en segundo plano y registrar su PID para systemctl
@@ -320,13 +419,23 @@ CRON_PID="$(pgrep -xo cron || true)"
 if [[ -n "$CRON_PID" ]]; then
     echo "$CRON_PID" > "${STATE_DIR}/cron.service.pid"
     date '+%a %Y-%m-%d %H:%M:%S UTC' > "${STATE_DIR}/cron.service.since"
+    engine_log "cron iniciado (PID=${CRON_PID})."
+else
+    engine_log "WARN: no se pudo detectar PID de cron tras arranque."
 fi
 
 # ------------------------------------------------------------------------------
 # 6. Aplicar escenario de incidente preparado (si existe) y borrar rastros de montaje
 # ------------------------------------------------------------------------------
 if [[ -x /run/lab-init/apply_scenario.sh ]]; then
-    /run/lab-init/apply_scenario.sh
+    if ! /run/lab-init/apply_scenario.sh 2>"${ENGINE_LOG_DIR}/apply_scenario.err"; then
+        rc=$?
+        engine_log "ERROR: apply_scenario.sh falló con código ${rc}"
+        cat "${ENGINE_LOG_DIR}/apply_scenario.err" >&2 || true
+        rm -rf /run/lab-init /run/lab-auth 2>/dev/null || true
+        exit "$rc"
+    fi
+    engine_log "Escenario aplicado correctamente."
 fi
 # Limpiar cualquier artefacto interno de inicialización para que el analista no vea el generador
 rm -rf /run/lab-init /run/lab-auth 2>/dev/null || true
@@ -338,12 +447,44 @@ chown "${AUDITOR_USER}:${AUDITOR_USER}" "/home/${AUDITOR_USER}/.bash_history"
 chmod 600 "/home/${AUDITOR_USER}/.bash_history"
 
 # ------------------------------------------------------------------------------
-# 7. Iniciar OpenSSH en primer plano y registrar su PID para systemctl status ssh
+# 7. Iniciar OpenSSH y gestionar apagado limpio de servicios internos (SIGTERM)
 # ------------------------------------------------------------------------------
+SSHD_PID=""
+shutdown_lab() {
+    engine_log "Señal de apagado recibida; deteniendo servicios internos..."
+    if [[ -n "$SSHD_PID" ]] && kill -0 "$SSHD_PID" 2>/dev/null; then
+        kill "$SSHD_PID" 2>/dev/null || true
+        wait "$SSHD_PID" 2>/dev/null || true
+    fi
+    /usr/local/bin/systemctl stop inventario-api.service >/dev/null 2>&1 || true
+    if [[ -n "${CRON_PID:-}" ]] && kill -0 "$CRON_PID" 2>/dev/null; then
+        kill "$CRON_PID" 2>/dev/null || true
+    fi
+    if [[ -n "${SYSLOG_PID:-}" ]] && kill -0 "$SYSLOG_PID" 2>/dev/null; then
+        kill "$SYSLOG_PID" 2>/dev/null || true
+        wait "$SYSLOG_PID" 2>/dev/null || true
+    fi
+    exit 0
+}
+trap shutdown_lab SIGTERM SIGINT
+
 date '+%a %Y-%m-%d %H:%M:%S UTC' > "${STATE_DIR}/ssh.service.since"
-echo "$$" > "${STATE_DIR}/ssh.service.pid"
+
+cat <<'BANNER'
+      .-""""-.
+     /        \      [ srv-ops-01 :: linux-incident-lab ]
+    |  O    O  |     [ SOC L1 / Blue Team Sandbox       ]
+    |   (__)   |
+     \  ||||  /
+      '------'
+BANNER
 
 # sshd SIN -e: los eventos de autenticación (Accepted/Failed) van a /dev/log ->
 # auth.log (como en un servidor real). Con -e solo llegarian a stderr/docker logs.
-exec /usr/sbin/sshd -D
+/usr/sbin/sshd -D &
+SSHD_PID=$!
+echo "$SSHD_PID" > "${STATE_DIR}/ssh.service.pid"
+engine_log "sshd iniciado (PID=${SSHD_PID})."
+wait "$SSHD_PID"
+
 
