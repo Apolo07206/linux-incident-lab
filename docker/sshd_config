@@ -44,6 +44,7 @@ PermitUserEnvironment no
 UsePAM yes
 PrintMotd yes
 PrintLastLog no
+Banner none
 TCPKeepAlive yes
 ClientAliveInterval 300
 ClientAliveCountMax 2

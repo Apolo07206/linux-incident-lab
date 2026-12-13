@@ -77,7 +77,7 @@ def main() -> int:
         return 1
 
     context = json.loads(context_path.read_text(encoding="utf-8"))
-    engine = os.environ.get("AI_ENGINE", conf.get("AI_ENGINE", "auto")).lower()
+    engine = os.environ.get("AI_ENGINE", conf.get("AI_ENGINE", "none")).lower()
     min_ram = int(conf.get("AI_MIN_FREE_RAM_MB", "1500"))
     bitnet_ram = int(conf.get("AI_BITNET_MIN_FREE_RAM_MB", "2000"))
     timeout_sec = int(conf.get("AI_TIMEOUT_SEC", "45"))

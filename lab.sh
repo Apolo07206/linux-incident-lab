@@ -33,7 +33,7 @@ LAB_MEM_LIMIT="${LAB_MEM_LIMIT:-512m}"
 LAB_MEM_SWAP_LIMIT="${LAB_MEM_SWAP_LIMIT:-512m}"
 LAB_CPU_LIMIT="${LAB_CPU_LIMIT:-1.0}"
 LAB_PIDS_LIMIT="${LAB_PIDS_LIMIT:-128}"
-AI_ENGINE="${AI_ENGINE:-template}"
+AI_ENGINE="${AI_ENGINE:-none}"
 LAB_CLEAN_ON_EXIT="${LAB_CLEAN_ON_EXIT:-true}"
 # Módulos de conocimiento activos (además del núcleo G5 siempre activo)
 # g1=kernel/modos/syscalls, g2=configuración del sistema, g3=filesystem/montajes,
@@ -443,7 +443,7 @@ show_lab_info() {
     echo " Contenedor    : ${CONTAINER_NAME} (${IMAGE_NAME})"
     echo " Límite RAM    : ${MEM_LIMIT} | CPU: ${CPU_LIMIT} | PIDs: ${PIDS_LIMIT}"
     echo " Acceso SSH    : ssh ${AUDITOR_USER}@${bind_ip} -p ${SSH_PORT}"
-    echo " Motor reporte : ${AI_ENGINE:-auto}"
+    echo " Motor reporte : ${AI_ENGINE:-none}"
     echo ""
     if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
         if docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then

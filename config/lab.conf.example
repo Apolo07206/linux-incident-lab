@@ -42,9 +42,9 @@ LAB_MEM_SWAP_LIMIT="512m"
 LAB_CPU_LIMIT="1.0"
 LAB_PIDS_LIMIT="128"
 
-# --- Motor de redacción del reporte (se apaga antes de iniciar investigación) ---
-# Valores: "template" | "llamacpp" | "bitnet" | "auto"
-AI_ENGINE="template"
+# --- Motor de redacción del reporte (opcional; por defecto sin IA local) ---
+# Valores: "none" | "template" | "llamacpp" | "bitnet" | "auto"
+AI_ENGINE="none"
 
 # Umbrales mínimos de RAM libre real (MemAvailable en /proc/meminfo) en MB
 AI_MIN_FREE_RAM_MB="1500"

@@ -46,8 +46,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN mkdir -p /var/run/sshd /etc/ssh/host_keys_persist /usr/local/share/linux-incident-lab \
     && sed -i 's@session\s*required\s*pam_loginuid.so@session optional pam_loginuid.so@g' /etc/pam.d/sshd \
     && sed -i 's@session\s*required\s*pam_loginuid.so@session optional pam_loginuid.so@g' /etc/pam.d/cron \
-    && sed -Ei 's@^([[:space:]]*session[[:space:]].*(pam_motd|pam_lastlog)\.so.*)@# \1@g' /etc/pam.d/sshd \
-    && rm -rf /etc/update-motd.d/* /run/motd.dynamic /etc/legal
+    && sed -Ei 's@^([[:space:]]*-?session[[:space:]].*(pam_motd|pam_lastlog|pam_mail)\.so.*)@# \1@g' /etc/pam.d/sshd \
+    && rm -rf /etc/update-motd.d/* /run/motd.dynamic /etc/legal /etc/issue /etc/issue.net
 
 # Crear el usuario investigador 'auditor' con shell bash y directorio de trabajo.
 # Se evita darle acceso sudo sin restricción; su perfil simula un analista SOC L1

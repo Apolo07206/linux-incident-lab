@@ -470,6 +470,7 @@ trap shutdown_lab SIGTERM SIGINT
 
 date '+%a %Y-%m-%d %H:%M:%S UTC' > "${STATE_DIR}/ssh.service.since"
 
+rm -rf /etc/update-motd.d/* /run/motd.dynamic /etc/legal 2>/dev/null || true
 BANNER_FILE="/usr/local/share/linux-incident-lab/banner.txt"
 if [[ -r "$BANNER_FILE" ]]; then
     { cat "$BANNER_FILE"; printf '\n'; } > /etc/motd
