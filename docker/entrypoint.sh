@@ -470,14 +470,23 @@ trap shutdown_lab SIGTERM SIGINT
 
 date '+%a %Y-%m-%d %H:%M:%S UTC' > "${STATE_DIR}/ssh.service.since"
 
-cat <<'BANNER'
-      .-""""-.
-     /        \      [ srv-ops-01 :: linux-incident-lab ]
-    |  O    O  |     [ SOC L1 / Blue Team Sandbox       ]
-    |   (__)   |
-     \  ||||  /
-      '------'
-BANNER
+BANNER_FILE="/usr/local/share/linux-incident-lab/banner.txt"
+if [[ -r "$BANNER_FILE" ]]; then
+    {
+        cat "$BANNER_FILE"
+        printf '\n%s\n' \
+            "========================================================================" \
+            " srv-ops-01 :: SOC L1 / Blue Team Incident Lab (Acceso monitoreado)" \
+            " Orden de trabajo: ~/stock/asignacion_revision.txt" \
+            "========================================================================"
+    } > /etc/motd
+    chmod 644 /etc/motd
+    cat "$BANNER_FILE"
+fi
+printf '%s\n' \
+    "========================================================================" \
+    "  srv-ops-01 :: linux-incident-lab | SOC L1 / Blue Team Sandbox" \
+    "========================================================================"
 
 # sshd SIN -e: los eventos de autenticación (Accepted/Failed) van a /dev/log ->
 # auth.log (como en un servidor real). Con -e solo llegarian a stderr/docker logs.

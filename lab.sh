@@ -107,25 +107,13 @@ show_help() {
 }
 
 show_ascii_banner() {
-    cat <<'BANNER'
-      .ed"""" """$$$$be.
-    -"           ^""**$$$e.
-  ."                   '$$$c
- /                      "4$$b
-d  3                      $$$$
-$  *                   .$$$$$$
-.$  ^c           $$$$$e$$$$$$$$.
-d$L  4.         4$$$$$$$$$$$$$$b
-$$$$b ^ceeeee.  4$$ECL.F*$$$$$$$
-$$$$P d$$$$F $ $$$$$$$$$- $$$$$$
-3$$$F "$$$$b   $"$$$$$$$  $$$$*"      [ linux-incident-lab :: SOC L1 ]
- $$P"  "$$b   .$ $$$$$...e$$           [   srv-ops-01 | Blue Team   ]
-  *c    ..    $$ 3$$$$$$$$$$eF
-    %ce""    $$$  $$$$$$$$$$*
-     *$e.    *** d$$$$$"L$$
-      $$$      4J$$$$$% $$$
-     $"'$=e....$*$$**$cz$$"
-BANNER
+    local banner_file="${BASE_DIR}/public/assets/aistudio/ascii-art-1797202837998_c8159d68.txt"
+    if [[ -r "$banner_file" ]]; then
+        cat "$banner_file"
+    fi
+    echo "========================================================================"
+    echo "  linux-incident-lab :: srv-ops-01 | Blue Team / SOC L1"
+    echo "========================================================================"
 }
 
 # Detectar IP LAN principal de Lubuntu cuando LAB_SSH_BIND_IP="AUTO"

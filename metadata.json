@@ -1,0 +1,5 @@
+{
+  "name": "linux-incident-lab",
+  "description": "Autonomous Blue Team, SOC L1, and Linux incident investigation lab (srv-ops-01) with correlated G5 scenarios, G1-G8 modules, and engine log separation.",
+  "requestFramePermissions": []
+}

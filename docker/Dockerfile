@@ -40,11 +40,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# Preparar directorios base de OpenSSH y evitar fallo clásico de pam_loginuid.so
-# en contenedores Docker sin privilegios (--cap-drop=ALL).
-RUN mkdir -p /var/run/sshd /etc/ssh/host_keys_persist \
+# Preparar directorios base de OpenSSH, evitar fallo de pam_loginuid.so en
+# contenedores sin privilegios y desactivar pam_motd/update-motd para evitar
+# mensajes genéricos de Debian o duplicación del MOTD al iniciar sesión SSH.
+RUN mkdir -p /var/run/sshd /etc/ssh/host_keys_persist /usr/local/share/linux-incident-lab \
     && sed -i 's@session\s*required\s*pam_loginuid.so@session optional pam_loginuid.so@g' /etc/pam.d/sshd \
-    && sed -i 's@session\s*required\s*pam_loginuid.so@session optional pam_loginuid.so@g' /etc/pam.d/cron
+    && sed -i 's@session\s*required\s*pam_loginuid.so@session optional pam_loginuid.so@g' /etc/pam.d/cron \
+    && sed -Ei 's@^([[:space:]]*session[[:space:]].*pam_motd\.so.*)@# \1@g' /etc/pam.d/sshd \
+    && rm -rf /etc/update-motd.d/* /run/motd.dynamic /etc/legal
 
 # Crear el usuario investigador 'auditor' con shell bash y directorio de trabajo.
 # Se evita darle acceso sudo sin restricción; su perfil simula un analista SOC L1
@@ -66,13 +69,18 @@ RUN mkdir -p \
     /var/backups/diarios \
     && chmod 755 /opt/servicios /srv/compartido /var/backups/diarios
 
-# Crear archivo /etc/motd sobrio con estética corporativa real (sin pistas CTF)
-RUN printf '%s\n' \
-    "========================================================================" \
-    " Servidor Operativo Linux - Nodo Interno (Acceso monitoreado)" \
-    " Revisa tu orden de trabajo en: ~/stock/asignacion_revision.txt" \
-    "========================================================================" \
-    > /etc/motd
+# Instalar arte ASCII corporativo y generar /etc/motd limpio (sin mensajes Debian/Ubuntu ni pistas CTF)
+COPY public/assets/aistudio/ascii-art-1797202837998_c8159d68.txt /usr/local/share/linux-incident-lab/banner.txt
+RUN chmod 644 /usr/local/share/linux-incident-lab/banner.txt \
+    && { \
+        cat /usr/local/share/linux-incident-lab/banner.txt; \
+        printf '\n%s\n' \
+            "========================================================================" \
+            " srv-ops-01 :: SOC L1 / Blue Team Incident Lab (Acceso monitoreado)" \
+            " Orden de trabajo: ~/stock/asignacion_revision.txt" \
+            "========================================================================"; \
+    } > /etc/motd \
+    && chmod 644 /etc/motd
 
 # Copiar configuración endurecida de OpenSSH
 COPY docker/sshd_config /etc/ssh/sshd_config
