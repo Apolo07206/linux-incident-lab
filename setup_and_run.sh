@@ -99,6 +99,7 @@ show_ascii_banner() {
     local banner_file="${BASE_DIR}/public/assets/aistudio/ascii-art-1797202837998_c8159d68.txt"
     if [[ -r "$banner_file" ]]; then
         cat "$banner_file"
+        echo ""
     fi
     echo "========================================================================"
     echo "  linux-incident-lab :: srv-ops-01 | Blue Team / SOC L1"

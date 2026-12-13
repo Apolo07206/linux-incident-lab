@@ -46,7 +46,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN mkdir -p /var/run/sshd /etc/ssh/host_keys_persist /usr/local/share/linux-incident-lab \
     && sed -i 's@session\s*required\s*pam_loginuid.so@session optional pam_loginuid.so@g' /etc/pam.d/sshd \
     && sed -i 's@session\s*required\s*pam_loginuid.so@session optional pam_loginuid.so@g' /etc/pam.d/cron \
-    && sed -Ei 's@^([[:space:]]*session[[:space:]].*pam_motd\.so.*)@# \1@g' /etc/pam.d/sshd \
+    && sed -Ei 's@^([[:space:]]*session[[:space:]].*(pam_motd|pam_lastlog)\.so.*)@# \1@g' /etc/pam.d/sshd \
     && rm -rf /etc/update-motd.d/* /run/motd.dynamic /etc/legal
 
 # Crear el usuario investigador 'auditor' con shell bash y directorio de trabajo.
@@ -69,17 +69,10 @@ RUN mkdir -p \
     /var/backups/diarios \
     && chmod 755 /opt/servicios /srv/compartido /var/backups/diarios
 
-# Instalar arte ASCII corporativo y generar /etc/motd limpio (sin mensajes Debian/Ubuntu ni pistas CTF)
+# Instalar únicamente el arte ASCII/Braille en /etc/motd (sin texto extra ni mensajes Debian/Ubuntu)
 COPY public/assets/aistudio/ascii-art-1797202837998_c8159d68.txt /usr/local/share/linux-incident-lab/banner.txt
 RUN chmod 644 /usr/local/share/linux-incident-lab/banner.txt \
-    && { \
-        cat /usr/local/share/linux-incident-lab/banner.txt; \
-        printf '\n%s\n' \
-            "========================================================================" \
-            " srv-ops-01 :: SOC L1 / Blue Team Incident Lab (Acceso monitoreado)" \
-            " Orden de trabajo: ~/stock/asignacion_revision.txt" \
-            "========================================================================"; \
-    } > /etc/motd \
+    && { cat /usr/local/share/linux-incident-lab/banner.txt; printf '\n'; } > /etc/motd \
     && chmod 644 /etc/motd
 
 # Copiar configuración endurecida de OpenSSH

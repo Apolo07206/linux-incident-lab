@@ -43,7 +43,7 @@ PermitUserEnvironment no
 # Integración PAM y experiencia de entrada limpia
 UsePAM yes
 PrintMotd yes
-PrintLastLog yes
+PrintLastLog no
 TCPKeepAlive yes
 ClientAliveInterval 300
 ClientAliveCountMax 2
