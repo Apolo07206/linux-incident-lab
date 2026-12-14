@@ -425,8 +425,13 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 6. Aplicar escenario de incidente preparado (si existe) y borrar rastros de montaje
+# 6. Baseline inicial (G9-G11), inyección del escenario y limpieza de staging
 # ------------------------------------------------------------------------------
+if [[ -f /opt/lab-telemetry/run_pipeline.py ]]; then
+    python3 /opt/lab-telemetry/run_pipeline.py pre-scenario --root / --telemetry-dir /var/lib/lab-telemetry \
+        >>"${ENGINE_LOG_DIR}/telemetry.log" 2>&1 || engine_log "WARN: pre-scenario telemetry devolvió error"
+fi
+
 if [[ -x /run/lab-init/apply_scenario.sh ]]; then
     if ! /run/lab-init/apply_scenario.sh 2>"${ENGINE_LOG_DIR}/apply_scenario.err"; then
         rc=$?
@@ -437,7 +442,12 @@ if [[ -x /run/lab-init/apply_scenario.sh ]]; then
     fi
     engine_log "Escenario aplicado correctamente."
 fi
-# Limpiar cualquier artefacto interno de inicialización para que el analista no vea el generador
+
+# Preservar actividad post-arranque (p. ej. tráfico SSH real contra sshd) y borrar /run/lab-init
+if [[ -f /run/lab-init/post_boot_activity.sh ]]; then
+    mv /run/lab-init/post_boot_activity.sh "${ENGINE_LOG_DIR}/post_boot_activity.sh"
+    chmod 700 "${ENGINE_LOG_DIR}/post_boot_activity.sh"
+fi
 rm -rf /run/lab-init /run/lab-auth 2>/dev/null || true
 
 # Asegurar que el historial de auditor inicie limpio
@@ -447,7 +457,7 @@ chown "${AUDITOR_USER}:${AUDITOR_USER}" "/home/${AUDITOR_USER}/.bash_history"
 chmod 600 "/home/${AUDITOR_USER}/.bash_history"
 
 # ------------------------------------------------------------------------------
-# 7. Iniciar OpenSSH y gestionar apagado limpio de servicios internos (SIGTERM)
+# 7. Iniciar OpenSSH, ejecutar actividad post-boot real y recolectar telemetría
 # ------------------------------------------------------------------------------
 SSHD_PID=""
 shutdown_lab() {
@@ -485,6 +495,28 @@ fi
 SSHD_PID=$!
 echo "$SSHD_PID" > "${STATE_DIR}/ssh.service.pid"
 engine_log "sshd iniciado (PID=${SSHD_PID})."
+
+# Esperar brevemente a que sshd escuche en puerto 22 antes de actividad post-boot
+for _ in $(seq 1 20); do
+    if ss -ltn 2>/dev/null | grep -q ':22 '; then
+        break
+    fi
+    sleep 0.1
+done
+
+if [[ -x "${ENGINE_LOG_DIR}/post_boot_activity.sh" ]]; then
+    bash "${ENGINE_LOG_DIR}/post_boot_activity.sh" >>"${ENGINE_LOG_DIR}/post_boot.log" 2>&1 || engine_log "WARN: post_boot_activity.sh devolvió error"
+    rm -f "${ENGINE_LOG_DIR}/post_boot_activity.sh"
+fi
+
+if [[ -f /opt/lab-telemetry/run_pipeline.py ]]; then
+    python3 /opt/lab-telemetry/run_pipeline.py post-scenario --root / --telemetry-dir /var/lib/lab-telemetry \
+        >>"${ENGINE_LOG_DIR}/telemetry.log" 2>&1 || engine_log "WARN: post-scenario telemetry devolvió error"
+    chmod 755 /var/lib/lab-telemetry 2>/dev/null || true
+    chmod 644 /var/lib/lab-telemetry/*.json* 2>/dev/null || true
+    [[ -d /var/lib/lab-telemetry/vault ]] && chmod 700 /var/lib/lab-telemetry/vault 2>/dev/null || true
+fi
+
 wait "$SSHD_PID"
 
 

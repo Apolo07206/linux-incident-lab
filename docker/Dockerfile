@@ -14,6 +14,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # No se instalan herramientas pesadas ni plataformas SIEM.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     openssh-server \
+    openssh-client \
     sudo \
     cron \
     acl \
@@ -37,6 +38,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     tzdata \
     libcap2-bin \
+    auditd \
+    nftables \
+    tcpdump \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
@@ -89,9 +93,18 @@ COPY docker/shims/timedatectl /usr/local/bin/timedatectl
 COPY docker/shims/last /usr/local/bin/last
 COPY docker/shims/lastb /usr/local/bin/lastb
 COPY docker/shims/dmesg /usr/local/bin/dmesg
+COPY docker/shims/lab-telemetry /usr/local/bin/lab-telemetry
 RUN chmod 755 /usr/local/bin/systemctl /usr/local/bin/journalctl \
     /usr/local/bin/hostnamectl /usr/local/bin/timedatectl \
-    /usr/local/bin/last /usr/local/bin/lastb /usr/local/bin/dmesg
+    /usr/local/bin/last /usr/local/bin/lastb /usr/local/bin/dmesg \
+    /usr/local/bin/lab-telemetry
+
+# Instalar colector de telemetría, FIM, normalizador y correlador (G9-G12)
+RUN mkdir -p /opt/lab-telemetry /var/lib/lab-telemetry /etc/audit/rules.d \
+    && chmod 755 /opt/lab-telemetry /var/lib/lab-telemetry
+COPY engine/telemetry/*.py /opt/lab-telemetry/
+COPY engine/telemetry/audit_rules.conf /etc/audit/rules.d/lab-g11.rules
+RUN chmod 755 /opt/lab-telemetry/*.py && chmod 644 /etc/audit/rules.d/lab-g11.rules
 
 # Copiar el script de arranque principal (solo legible/ejecutable por root)
 COPY docker/entrypoint.sh /usr/local/sbin/entrypoint.sh

@@ -67,7 +67,7 @@ export const CatalogModulesView: React.FC<Props> = ({
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              Módulos de conocimiento G1–G8
+              Módulos de conocimiento G1–G12
             </h2>
             <p className="text-sm text-slate-600 mt-0.5">
               Selecciona los módulos que se inyectarán al generar el próximo escenario

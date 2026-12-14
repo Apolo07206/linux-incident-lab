@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import {
+  ALL_MODULE_IDS,
   buildSimulatedHostFromStaging,
   createEmptyHost,
   loadCatalogMetadata,
@@ -12,7 +13,7 @@ import {
   runSimulatedCommand,
   type SimulatedHost,
 } from './src/server/labSimulator.js';
-import type { Difficulty } from './src/types.js';
+import type { Difficulty, StorylineOption } from './src/types.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -21,8 +22,9 @@ const PORT = Number(process.env.PORT || 3000);
 const ENGINE_LOG_DIR = path.join(BASE_DIR, 'runtime', 'logs');
 const ENGINE_LOG_FILE = path.join(ENGINE_LOG_DIR, 'lab-engine.log');
 
-const ALLOWED_DIFFICULTIES = new Set<Difficulty>(['facil', 'medio', 'dificil']);
-const ALLOWED_MODULES = new Set(['g1', 'g2', 'g3', 'g6', 'g7', 'g8']);
+const ALLOWED_DIFFICULTIES = new Set<Difficulty>(['facil', 'medio', 'dificil', 'experto']);
+const ALLOWED_STORYLINES = new Set<StorylineOption>(['auto', 'A', 'B', 'C', 'D', 'E']);
+const ALLOWED_MODULES = new Set(ALL_MODULE_IDS);
 
 let activeHost: SimulatedHost = createEmptyHost();
 
@@ -51,6 +53,7 @@ function buildStatusPayload(includeManifest = false) {
     active: activeHost.active,
     hostname: activeHost.hostname,
     difficulty: activeHost.difficulty,
+    storyline: activeHost.storyline,
     modules: activeHost.modules,
     scenarioId: activeHost.scenarioId,
     assignmentText: activeHost.assignmentText,
@@ -64,6 +67,7 @@ function buildStatusPayload(includeManifest = false) {
       cronLog: activeHost.cronLog,
       journalUnits: activeHost.journalUnits,
     },
+    telemetry: activeHost.telemetry,
     notesText: activeHost.notesText,
   };
 }
@@ -72,9 +76,13 @@ function hydrateExistingScenario() {
   const ctxPath = path.join(BASE_DIR, 'runtime', 'staging', 'report_context.json');
   if (fs.existsSync(ctxPath)) {
     try {
-      const ctx = JSON.parse(fs.readFileSync(ctxPath, 'utf-8')) as { difficulty?: Difficulty };
+      const ctx = JSON.parse(fs.readFileSync(ctxPath, 'utf-8')) as {
+        difficulty?: Difficulty;
+        storyline?: StorylineOption;
+      };
       const diff = ctx.difficulty && ALLOWED_DIFFICULTIES.has(ctx.difficulty) ? ctx.difficulty : 'facil';
-      activeHost = buildSimulatedHostFromStaging(BASE_DIR, diff, ['g1', 'g2', 'g3', 'g6', 'g7', 'g8']);
+      const st = ctx.storyline && ALLOWED_STORYLINES.has(ctx.storyline) ? ctx.storyline : 'auto';
+      activeHost = buildSimulatedHostFromStaging(BASE_DIR, diff, [...ALL_MODULE_IDS], st);
     } catch {
       activeHost = createEmptyHost();
     }
@@ -104,33 +112,36 @@ app.get('/api/lab/status', (req, res) => {
 app.post('/api/lab/generate', async (req, res) => {
   const rawDifficulty = String(req.body?.difficulty || 'facil') as Difficulty;
   if (!ALLOWED_DIFFICULTIES.has(rawDifficulty)) {
-    res.status(400).json({ error: 'Dificultad no válida. Usa facil, medio o dificil.' });
+    res.status(400).json({ error: 'Dificultad no válida. Usa facil, medio, dificil o experto.' });
     return;
   }
 
-  const rawModules = Array.isArray(req.body?.modules) ? req.body.modules : ['g1', 'g2', 'g3', 'g6', 'g7', 'g8'];
+  const rawStoryline = String(req.body?.storyline || 'auto') as StorylineOption;
+  const storyline: StorylineOption = ALLOWED_STORYLINES.has(rawStoryline) ? rawStoryline : 'auto';
+
+  const rawModules = Array.isArray(req.body?.modules) ? req.body.modules : ALL_MODULE_IDS;
   const cleanModules = rawModules
     .map((m: unknown) => String(m).trim().toLowerCase())
     .filter((m: string) => ALLOWED_MODULES.has(m));
-  const modulesArg = cleanModules.length > 0 ? cleanModules.join(',') : 'g1,g2,g3,g6,g7,g8';
+  const finalModules = cleanModules.length > 0 ? cleanModules : [...ALL_MODULE_IDS];
+  const modulesArg = finalModules.join(',');
 
   const genScript = path.join(BASE_DIR, 'engine', 'scenario_generator.sh');
-  appendEngineLog('generator', `Solicitando escenario dificultad=${rawDifficulty} modulos=${modulesArg}`);
+  appendEngineLog(
+    'generator',
+    `Solicitando escenario dificultad=${rawDifficulty} storyline=${storyline} modulos=${modulesArg}`
+  );
 
   try {
-    const { stdout, stderr } = await execFileAsync('bash', [genScript, rawDifficulty, modulesArg], {
+    const { stdout, stderr } = await execFileAsync('bash', [genScript, rawDifficulty, modulesArg, storyline], {
       cwd: BASE_DIR,
       timeout: 15000,
-      env: { ...process.env, AI_ENGINE: 'template' },
+      env: { ...process.env, AI_ENGINE: process.env.AI_ENGINE || 'none' },
     });
     if (stdout.trim()) appendEngineLog('generator', stdout.trim());
     if (stderr.trim()) appendEngineLog('generator', `STDERR: ${stderr.trim()}`);
 
-    activeHost = buildSimulatedHostFromStaging(
-      BASE_DIR,
-      rawDifficulty,
-      cleanModules.length > 0 ? cleanModules : ['g1', 'g2', 'g3', 'g6', 'g7', 'g8']
-    );
+    activeHost = buildSimulatedHostFromStaging(BASE_DIR, rawDifficulty, finalModules, storyline);
     appendEngineLog('entrypoint', `Simulación srv-ops-01 lista (scenario=${activeHost.scenarioId ?? 'N/A'}).`);
     res.json(buildStatusPayload(req.query.revealManifest === '1'));
   } catch (err) {
@@ -179,6 +190,7 @@ app.post('/api/lab/notes', (req, res) => {
 app.get('/api/lab/docs/:docId', (req, res) => {
   const map: Record<string, string> = {
     guia: path.join(BASE_DIR, 'docs', 'guia_investigacion_g1_g8.md'),
+    guia_g9_g12: path.join(BASE_DIR, 'docs', 'guia_investigacion_g9_g12.md'),
     arquitectura: path.join(BASE_DIR, 'docs', 'arquitectura_y_modulos.md'),
     entrypoint: path.join(BASE_DIR, 'docker', 'entrypoint.sh'),
     systemctl: path.join(BASE_DIR, 'docker', 'shims', 'systemctl'),

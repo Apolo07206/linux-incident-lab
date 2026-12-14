@@ -1,6 +1,6 @@
-# Arquitectura Modular y Progresión Futura (G1–G8 -> G9+)
+# Arquitectura Modular y Plano de Telemetría (G1–G12)
 
-Este documento describe la separación de planos del núcleo actual (**G5**) y los módulos de conocimiento (**G1, G2, G3, G6, G7, G8**), y el contrato para incorporar módulos futuros sin inflar los requisitos de RAM (4 GB) ni romper el aislamiento.
+Este documento describe la arquitectura actual de **linux-incident-lab**, integrando el núcleo original (**G5** y **G1–G8**) con los módulos avanzados de investigación y telemetría (**G9, G10, G11 y G12**), manteniendo intactos los requisitos de aislamiento sin `--privileged` y bajo consumo de RAM.
 
 ---
 
@@ -8,66 +8,77 @@ Este documento describe la separación de planos del núcleo actual (**G5**) y l
 
 | Componente | Estado | Descripción |
 | :--- | :--- | :--- |
-| Núcleo Docker + SSH + shims (`docker/`) | **Implementado** | Contenedor `debian:bookworm-slim` sin `--privileged`, OpenSSH restringido a `auditor`, colector `/dev/log` (`syslog_sim.py`) y shims de solo lectura de `systemctl`, `journalctl`, `hostnamectl`, `timedatectl`, `last`, `lastb` y `dmesg`. |
-| Catálogo G5 y correlador (`engine/`) | **Implementado** | 12 categorías seguras y reversibles, 3 niveles de dificultad y falsos positivos en nivel Difícil. |
-| Módulos de conocimiento (`engine/modules/`) | **Implementado** | Inyecciones de solo lectura / simulación honesta para G1 (kernel/syscalls), G2 (configuración), G3 (filesystem/montajes), G6 (paquetes/repositorios), G7 (logs) y G8 (arranque), con fichas de referencia del analista y auxiliares de host. |
-| Guía metodológica (`docs/guia_investigacion_g1_g8.md`) | **Implementado** | Ciclo SOC L1/DFIR, mapeo conceptual MITRE ATT&CK, limitaciones honestas y plantilla de documentación. |
-| Redactor determinista (`ai/backends/template_backend.py`) | **Implementado** | Plantillas combinatorias bilingües (ES/EN), < 15 MB RAM, sin conexión. |
-| Adaptadores IA locales (`llamacpp_backend.py`, `bitnet_backend.py`) | **Experimental** | Integración de proceso efímero con verificación de RAM y CPU (`AVX2`/`NEON`), pendiente de pruebas con pesos GGUF reales en Lubuntu 4 GB. |
-| Módulos G9+ (`modules/`) | **Previsto (futuro)** | Extensiones progresivas aún no implementadas ni instaladas. |
+| Núcleo Docker + SSH + shims (`docker/`) | **Implementado** | Contenedor `debian:bookworm-slim` sin `--privileged`, OpenSSH restringido a `auditor`, colector `/dev/log` (`syslog_sim.py`), shims (`systemctl`, `journalctl`, `hostnamectl`, `timedatectl`, `last`, `lastb`, `dmesg`) y CLI forense `lab-telemetry`. |
+| Catálogo G5 y motor de escenarios (`engine/`) | **Implementado** | 12 categorías seguras y reversibles (`01..12.sh`), 4 dificultades (`facil`, `medio`, `dificil`, `experto`) y 5 historias narrativas (`A..E`), más falsos positivos controlados. |
+| Módulos G1–G8 (`engine/modules/g1..g8`) | **Implementado** | Kernel/syscalls (`/proc`), configuración, filesystem/montajes, paquetes (`dpkg -V`), logs (`journal-sim`) y arranque (`journalctl -b -1`). |
+| Módulos G9–G12 (`engine/modules/g9..g12`) | **Implementado** | Identidad y OpenSSH real en `127.0.0.1` (G9), persistencia y telemetría `/proc` (G10), capacidades reales, FIM SHA-256 y bóveda anti-tampering (G11), pares TCP loopback y correlación (G12). |
+| Pipeline de telemetría (`engine/telemetry/`) | **Implementado** | Sonda de capacidades (`capability_probe.py`), auditoría de identidad (`identity_audit.py`), colector `/proc` + `/proc/net` (`proc_net_collector.py`), FIM + bóveda (`fim_monitor.py`), normalizador JSONL (`event_normalizer.py`) y correlador (`correlator.py`). |
+| Consola web opcional (`server.ts` + `src/`) | **Implementado** | Simulador interactivo con selección de dificultad/storyline/módulos, pestaña **Telemetría y correlación**, filtros multi-criterio y terminal simulada con `lab-telemetry`. |
+| Pruebas automatizadas (`tests/test_lab_telemetry.py`) | **Implementado** | Validación unitaria e integración de `capability_probe`, `identity_audit`, `/proc` y sockets loopback reales, FIM/tampering, normalización, correlación y regresión de `scenario_generator.sh`. |
 
 ---
 
-## 2. Separación de planos (G5 + módulos G1–G8)
+## 2. Separación de planos
 
-1. **Plano de control (`lab.sh` + `config/lab.conf`)**: se ejecuta exclusivamente en el host Lubuntu. Gestiona IP LAN, límites de recursos, módulos activos (`LAB_ACTIVE_MODULES`), imagen de evidencia (`LAB_EVIDENCE_HOST_DIR`), compilación de imagen e inyección previa al arranque.
-2. **Plano de generación (`engine/`)**: catálogo cerrado de funciones Bash fijas con parámetros validados por lista blanca (G5) más módulos de conocimiento (`engine/modules/*/inject.sh`) que añaden inyecciones de solo lectura / simulación honesta.
-3. **Plano de redacción (`ai/`)**: consume únicamente metadatos abstractos (`runtime/staging/report_context.json`), genera `asignacion_revision.txt` y libera memoria antes de crear el contenedor.
-4. **Plano de investigación (`docker/`)**: entorno aislado donde el analista `auditor` accede por SSH sin visibilidad del generador ni del manifiesto (`runtime/last_manifest.json`).
-5. **Plano de host (`engine/modules/*/host/`)**: prácticas que requieren el host Lubuntu (montaje de evidencia en G3, inspección de arranque real en G8). Nunca se ejecutan dentro del contenedor.
+1. **Plano de control (`lab.sh` + `config/lab.conf`)**: se ejecuta exclusivamente en el host. Gestiona IP LAN, límites de recursos, módulos activos (`LAB_ACTIVE_MODULES`), dificultad (`facil..experto`), storyline (`auto|A|B|C|D|E`), compilación de imagen e inyección previa al arranque.
+2. **Plano de generación (`engine/`)**: catálogo cerrado de funciones Bash fijas (`engine/catalog/01..12.sh`) más módulos `g1..g12` (`engine/modules/*/inject.sh`) con parámetros validados por lista blanca. Genera `runtime/staging/apply_scenario.sh`, `report_context.json` (sin soluciones) y `runtime/last_manifest.json` (privado en host).
+3. **Plano de telemetría real (`engine/telemetry/`)**:
+   - **`pre-scenario`** (antes de `apply_scenario.sh`): sondea capacidades reales del kernel/contenedor, intenta cargar `audit_rules.conf` si hay `CAP_AUDIT_CONTROL`, y captura baselines de identidad, FIM SHA-256 y `/proc`.
+   - **`post-scenario`** (después de inyectar el escenario y ejecutar la actividad SSH post-boot): compara identidad, FIM, procesos iniciados/finalizados, sockets `/proc/net`, verifica la bóveda sellada anti-tampering (`/var/lib/lab-telemetry/vault`, protegida `0700` para `root`), normaliza todo en `events.jsonl` y construye `correlation_report.json`.
+4. **Plano de investigación (`docker/`)**: entorno aislado donde el analista `auditor` accede por SSH sin visibilidad del generador ni del manifiesto (`runtime/last_manifest.json`). Puede inspeccionar logs y usar `lab-telemetry` para consultar hechos observados.
+5. **Plano de host (`engine/modules/*/host/`)**: prácticas que requieren el host (montaje de evidencia en G3, inspección de arranque real en G8).
 
 ---
 
-## 3. Cobertura G1–G8 y limitaciones honestas
+## 3. Procedencia de eventos (real vs. sintético)
 
-| Módulo | Cobertura | Implementación | Limitación honesta |
+Cada evento normalizado en `/var/lib/lab-telemetry/events.jsonl` incluye obligatoriamente el campo `provenance`:
+
+- `real_execution`: procesos vivos o finalizados leídos desde `/proc/<PID>` (`PID`, `PPID`, `UID`, `EUID`, `exe`, `cmdline`, `cwd`, `started_at`, `ended_at`) y sockets reales en `/proc/net/{tcp,udp}`.
+- `real_telemetry`: eventos generados por demonios o monitores reales (`sshd` en `127.0.0.1`, PAM, `useradd`/`usermod`/`sudo`, diff de identidad G9, alertas FIM SHA-256 y discrepancias contra la bóveda sellada G11).
+- `synthetic_event`: eventos inyectados sintéticamente en bitácoras para simular atacantes externos que no pueden conectarse realmente desde fuera de la red aislada (p. ej. ráfagas SSH desde `192.168.56.77` o `10.10.42.88` con huellas `[SYNTH]`/`MockFingerprint`).
+- `planted_evidence`: artefactos estáticos de demostración (ej. archivos de muestra en catálogo G5/G6).
+
+---
+
+## 4. Limitaciones honestas y capacidades Docker (G9–G12)
+
+| Capacidad / Herramienta | Comportamiento por defecto (`--cap-drop=ALL`) | Requisito para modo kernel completo | Mitigación real implementada |
 | :--- | :--- | :--- | :--- |
-| G1 kernel/modos/syscalls | Alta | Proceso de referencia + ficha `/proc`; lectura de `/proc/<PID>/{cmdline,status,syscall,fd}` | `strace` no instalado; trazar procesos ajenos exige `CAP_SYS_PTRACE` (no concedido, sin `--privileged`). Kernel compartido con el host. |
-| G2 configuración del sistema | Alta | Shims `hostnamectl`/`timedatectl` (solo lectura), `/etc/os-release`, `/etc/timezone`, fuentes APT | Sin systemd como PID 1: shims simulados; sin red ni caché APT completa: `apt list --upgradable` sin candidatos. |
-| G3 filesystem/montajes | Alta | `df -hT`, `lsblk -f`, `findmnt`; punto `/mnt/evidencia` de solo lectura | Montaje `ro,loop,noexec,nodev,nosuid` requiere root en el **host** (`host/mount_evidence_image.sh`); `lsblk` mínimo dentro del contenedor. |
-| G4 usuarios/grupos/permisos | Alta | Ya cubierto por catálogo G5 (03/07/08/09) + guía MITRE | Sin ejecución ofensiva (GTFOBins solo contrastado conceptualmente). |
-| G5 procesos/servicios/systemd | Alta | Ya cubierto por catálogo G5 (01/02/06/11) + shim `systemctl` (añadido `get-default`) | Shim sin systemd real; `list-timers` no implementado (cron revisado por archivos). |
-| G6 paquetes/repositorios | Alta | Demo aislada `dpkg -V`/`dpkg --audit` (paquete de laboratorio alterado), fuente `.invalid` sin `Signed-By` | Sin red: `apt policy` limitado; sin `gnupg`/`gpgv` para verificación de firmas reales (solo lectura conceptual). |
-| G7 logs | Alta | Shims `last`/`lastb`/`dmesg` (simulados), `journalctl` con `-b`, `-p`, `-u`, `--since/--until`, `_COMM=` | `last`/`lastb`/`dmesg` reconstruidos desde `auth.log`/journal simulado (sin wtmp/btmp reales ni `/dev/kmsg`). |
-| G8 arranque | Alta | `journalctl -b`/`-b -1` (arranque previo simulado), `systemctl get-default`, guía host de arranque real | Contenedor sin `/boot`, GRUB ni initrd propios (kernel del host); flujo firmware→bootloader→initramfs solo en host. |
+| **`auditd` / `auditctl`** | No puede registrar reglas en el kernel sin `CAP_AUDIT_CONTROL` (`Operation not permitted`). | `--cap-add=AUDIT_CONTROL` (host con soporte kernel audit). | `capability_probe.py` reporta `telemetry_mode: container_restricted_fim_proc` y activa FIM SHA-256 + `stat` + diff `/proc` + bóveda sellada. |
+| **`tcpdump`** | No puede capturar paquetes crudos sin `CAP_NET_RAW`. | `--cap-add=NET_RAW`. | `proc_net_collector.py` y `ss -tulnap` inspeccionan `/proc/net/{tcp,udp}` y mapean inodos a `PID`/`UID`. |
+| **`nftables` (`nft`)** | Sin acceso Netlink a tablas del kernel sin `CAP_NET_ADMIN`. | `--cap-add=NET_ADMIN`. | Reportado explícitamente en `capabilities.json` sin simular reglas inexistentes. |
+| **`strace`** | Trazado de procesos ajenos bloqueado sin `CAP_SYS_PTRACE`. | `--cap-add=SYS_PTRACE`. | Inspección de procesos mediante `/proc/<PID>/*` y `proc_diff.json`. |
+| **Systemd / Kernel host** | El contenedor no corre `systemd` PID 1 ni posee `/boot` propio. | VM completa. | Shims de solo lectura y scripts auxiliares en `host/`. |
 
 ---
 
-## 4. Contrato de extensión hacia G9+
+## 5. Estructura de módulos G1–G12
 
 ```text
 linux-incident-lab/
-├── engine/catalog/          # Módulo G5 (01..12) [Implementado]
-├── engine/modules/          # Módulos de conocimiento G1–G8 [Implementado]
-│   ├── g1_kernel/
-│   ├── g2_config_sistema/
-│   ├── g3_filesystem/
-│   │   └── host/           # Auxiliares de host (montaje de evidencia)
-│   ├── g6_paquetes/
-│   ├── g7_logs/
-│   └── g8_arranque/
-│       └── host/           # Guía de arranque real en el host
-└── modules/                 # Reservado para extensiones futuras G9+ [Previsto]
-    ├── g9_traffic/          # Capturas PCAP simuladas y análisis básico de flujos
-    ├── g10_windows_evtx/    # Artefactos EVTX y registros Sysmon offline
-    ├── g11_ad_forensics/    # Bitácoras simuladas de autenticación Kerberos/LDAP
-    ├── g12_dfir/            # Líneas de tiempo, hashes e integridad de artefactos
-    └── g13_soc_automation/  # Playbooks de respuesta y detección basada en reglas
+├── engine/
+│   ├── catalog/                        # Catálogo cerrado G5 (01..12.sh)
+│   ├── modules/
+│   │   ├── g1_kernel/                  # G1 · Kernel y /proc
+│   │   ├── g2_config_sistema/          # G2 · Configuración y shims
+│   │   ├── g3_filesystem/              # G3 · FHS y montaje ro,loop en host
+│   │   ├── g6_paquetes/                # G6 · Integridad dpkg -V y APT
+│   │   ├── g7_logs/                    # G7 · Logs, journal-sim, last/lastb
+│   │   ├── g8_arranque/                # G8 · Arranque previo y failed-svc
+│   │   ├── g9_identidad_auth/          # G9 · Cuentas reales, sudoers, OpenSSH 127.0.0.1
+│   │   ├── g10_persistencia_ejecucion/ # G10 · Persistencia, claves SSH y workers
+│   │   ├── g11_telemetria_fim/         # G11 · Capacidades, FIM y bóveda anti-tampering
+│   │   └── g12_red_correlacion/        # G12 · Pares TCP loopback y correlación
+│   └── telemetry/
+│       ├── audit_rules.conf            # Reglas auditd enfocadas (si CAP_AUDIT_CONTROL)
+│       ├── capability_probe.py         # Sonda honesta CapEff / auditd / inotify / red
+│       ├── identity_audit.py           # Snapshot + diff passwd/shadow/group/sudoers + auth
+│       ├── proc_net_collector.py       # /proc + árbol PPID + /proc/net/{tcp,udp} -> PID
+│       ├── fim_monitor.py              # FIM SHA-256/stat + bóveda sellada anti-tampering
+│       ├── event_normalizer.py         # Normalización JSONL con procedencia explícita
+│       ├── correlator.py               # Pivotes usuario, IP, PID, archivo
+│       └── run_pipeline.py             # Orquestador pre-scenario / post-scenario
+└── tests/
+    └── test_lab_telemetry.py           # Suite de verificación funcional y de regresión
 ```
-
-### Reglas para futuras etapas
-- **Perfil modular en configuración**: `LAB_ACTIVE_MODULES` en `config/lab.conf` selecciona los módulos de conocimiento sin alterar el catálogo G5.
-- **Módulos nuevos**: cada módulo bajo `engine/modules/<nombre>/` define `inject.sh` con una función `emit_<nombre>` que emite un chunk Bash de inyección (o de solo lectura) validado por lista blanca; se añade a `LAB_ACTIVE_MODULES` y el generador lo inyecta automáticamente.
-- **Auxiliares de host**: si la técnica requiere privilegios que el contenedor no tiene, vive en `<modulo>/host/` y se ejecuta en Lubuntu (documentado como limitación honesta).
-- **Imágenes perfiladas**: herramientas de etapas posteriores (como análisis de PCAP o parsing EVTX) vivirán en imágenes derivadas opcionales (`Dockerfile.g9`, etc.) para mantener ligero el entorno.
-- **Esquema de reporte estable**: cualquier módulo nuevo emite el mismo formato abstracto en `report_context.json`, reutilizando `ai/narrator.py` sin modificaciones.

@@ -20,11 +20,13 @@
   "difficulty_notes_es": {
     "facil": "Prioridad operativa: Estándar. Se espera un análisis ordenado de procesos, servicios, permisos y registros básicos.",
     "medio": "Prioridad operativa: Media-Alta. Algunos indicios podrían estar distribuidos entre distintas áreas del sistema.",
-    "dificil": "Prioridad operativa: Alta. Ten en cuenta que en el servidor coexisten tareas administrativas legítimas con posibles cambios no autorizados."
+    "dificil": "Prioridad operativa: Alta. Ten en cuenta que en el servidor coexisten tareas administrativas legítimas con posibles cambios no autorizados.",
+    "experto": "Prioridad operativa: Crítica (Incidente correlacionado). Evalúa múltiples fuentes de telemetría (identidad, procesos, red, FIM y posible manipulación de registros) antes de concluir."
   },
   "difficulty_notes_en": {
     "facil": "Operational priority: Standard. A structured review of processes, services, permissions, and basic logs is expected.",
     "medio": "Operational priority: Medium-High. Relevant artifacts may be distributed across multiple areas of the system.",
-    "dificil": "Operational priority: High. Keep in mind that legitimate administrative tasks coexist with potential unauthorized changes on this host."
+    "dificil": "Operational priority: High. Keep in mind that legitimate administrative tasks coexist with potential unauthorized changes on this host.",
+    "experto": "Operational priority: Critical (Correlated Incident). Correlate multiple telemetry planes (identity, process tree, sockets, FIM, and potential log tampering) before reaching a conclusion."
   }
 }

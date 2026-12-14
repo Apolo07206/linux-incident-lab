@@ -38,7 +38,8 @@ LAB_CLEAN_ON_EXIT="${LAB_CLEAN_ON_EXIT:-true}"
 # Módulos de conocimiento activos (además del núcleo G5 siempre activo)
 # g1=kernel/modos/syscalls, g2=configuración del sistema, g3=filesystem/montajes,
 # g6=paquetes/repositorios, g7=logs (extensiones), g8=arranque/recuperación
-LAB_ACTIVE_MODULES="${LAB_ACTIVE_MODULES:-g1,g2,g3,g6,g7,g8}"
+LAB_ACTIVE_MODULES="${LAB_ACTIVE_MODULES:-g1,g2,g3,g6,g7,g8,g9,g10,g11,g12}"
+LAB_STORYLINE="${LAB_STORYLINE:-auto}"
 # Directorio del host Lubuntu con una imagen de evidencia montada (solo lectura)
 # para prácticas G3. Vacío por defecto (sin montaje de evidencia).
 LAB_EVIDENCE_HOST_DIR="${LAB_EVIDENCE_HOST_DIR:-}"
@@ -59,7 +60,8 @@ apply_runtime_vars() {
     SWAP_LIMIT="${LAB_MEM_SWAP_LIMIT:-512m}"
     CPU_LIMIT="${LAB_CPU_LIMIT:-1.0}"
     PIDS_LIMIT="${LAB_PIDS_LIMIT:-128}"
-    ACTIVE_MODULES="${LAB_ACTIVE_MODULES:-g1,g2,g3,g6,g7,g8}"
+    ACTIVE_MODULES="${LAB_ACTIVE_MODULES:-g1,g2,g3,g6,g7,g8,g9,g10,g11,g12}"
+    STORYLINE="${LAB_STORYLINE:-auto}"
     EVIDENCE_HOST_DIR="${LAB_EVIDENCE_HOST_DIR:-}"
 }
 
@@ -103,7 +105,7 @@ load_config() {
 }
 
 show_help() {
-    echo "Uso: $0 [--start facil|medio|dificil | --stop | --status | --help]"
+    echo "Uso: $0 [--start facil|medio|dificil|experto [auto|A|B|C|D|E] | --stop | --status | --help]"
 }
 
 show_ascii_banner() {
@@ -268,14 +270,19 @@ validate_credentials() {
 
 launch_scenario() {
     local difficulty="$1"
+    local storyline="${2:-${STORYLINE:-auto}}"
 
     # Validar dificultad antes de tocar configuración o limpiar contenedor activo
     case "$difficulty" in
-        facil|medio|dificil) ;;
+        facil|medio|dificil|experto) ;;
         *)
-            echo "[!] Error: dificultad no válida '${difficulty}'. Los únicos valores válidos son: facil, medio, dificil." >&2
+            echo "[!] Error: dificultad no válida '${difficulty}'. Los únicos valores válidos son: facil, medio, dificil, experto." >&2
             return 1
             ;;
+    esac
+    case "$storyline" in
+        auto|A|B|C|D|E) ;;
+        *) storyline="auto" ;;
     esac
 
     load_config required || return 1
@@ -293,8 +300,8 @@ launch_scenario() {
     echo "[*] Limpiando instancia previa..."
     bash "${BASE_DIR}/engine/cleanup.sh"
 
-    echo "[*] Generando escenario (dificultad: ${difficulty}, módulos: ${ACTIVE_MODULES})..."
-    bash "${BASE_DIR}/engine/scenario_generator.sh" "$difficulty" "$ACTIVE_MODULES"
+    echo "[*] Generando escenario (dificultad: ${difficulty}, storyline: ${storyline}, módulos: ${ACTIVE_MODULES})..."
+    bash "${BASE_DIR}/engine/scenario_generator.sh" "$difficulty" "$ACTIVE_MODULES" "$storyline"
 
     # En este punto cualquier proceso de redacción/IA ya terminó y liberó la RAM.
     if [[ ! -f "${BASE_DIR}/runtime/staging/apply_scenario.sh" ]] || \
@@ -467,13 +474,15 @@ menu_difficulty() {
         echo "1. Fácil."
         echo "2. Medio."
         echo "3. Difícil."
+        echo "4. Experto (correlación G9-G12 y posible manipulación de evidencias)."
         echo ""
-        read -r -p "Selecciona una opción [1-3]: " diff_choice
+        read -r -p "Selecciona una opción [1-4]: " diff_choice
         case "$diff_choice" in
             1) launch_scenario "facil" || true; break ;;
             2) launch_scenario "medio" || true; break ;;
             3) launch_scenario "dificil" || true; break ;;
-            *) echo "[!] Opción no válida. Elige 1, 2 o 3." ;;
+            4) launch_scenario "experto" || true; break ;;
+            *) echo "[!] Opción no válida. Elige 1, 2, 3 o 4." ;;
         esac
     done
 }
@@ -520,7 +529,9 @@ case "${1:-}" in
         interactive_menu
         ;;
     --start)
-        if [[ $# -ge 2 ]]; then
+        if [[ $# -ge 3 ]]; then
+            launch_scenario "$2" "$3"
+        elif [[ $# -ge 2 ]]; then
             launch_scenario "$2"
         else
             launch_scenario "facil"

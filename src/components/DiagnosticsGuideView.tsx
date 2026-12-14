@@ -42,7 +42,7 @@ const DIAGNOSTIC_STEPS = [
 ];
 
 export const DiagnosticsGuideView: React.FC = () => {
-  const [selectedDoc, setSelectedDoc] = useState<'guia' | 'entrypoint' | 'systemctl'>('guia');
+  const [selectedDoc, setSelectedDoc] = useState<'guia' | 'guia_g9_g12' | 'arquitectura' | 'entrypoint' | 'systemctl'>('guia_g9_g12');
   const [docContent, setDocContent] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
 
@@ -106,10 +106,12 @@ export const DiagnosticsGuideView: React.FC = () => {
               Lectura directa de los archivos reales del proyecto
             </p>
           </div>
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-md">
+          <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-md">
             {(
               [
+                ['guia_g9_g12', 'guia_investigacion_g9_g12.md'],
                 ['guia', 'guia_investigacion_g1_g8.md'],
+                ['arquitectura', 'arquitectura_y_modulos.md'],
                 ['entrypoint', 'docker/entrypoint.sh'],
                 ['systemctl', 'docker/shims/systemctl'],
               ] as const

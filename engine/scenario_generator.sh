@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# linux-incident-lab - Generador y Correlador de Escenarios (Nivel G5)
+# linux-incident-lab - Generador y Correlador de Escenarios (G5 + G1-G12)
 # ==============================================================================
-# Selecciona una cadena coherente de anomalías del catálogo cerrado según la
-# dificultad (facil, medio, dificil), genera parámetros aleatorios válidos y
+# Selecciona una cadena coherente de anomalías del catálogo cerrado y/o una
+# historia narrativa realista (Escenarios A-E) según la dificultad
+# (facil, medio, dificil, experto), genera parámetros aleatorios válidos y
 # construye:
 #   1. runtime/staging/apply_scenario.sh  (inyección segura dentro del contenedor)
 #   2. runtime/staging/report_context.json (contexto abstracto sin soluciones)
@@ -19,26 +20,39 @@ RUNTIME_DIR="${BASE_DIR}/runtime"
 
 DIFFICULTY="${1:-facil}"
 case "$DIFFICULTY" in
-    facil|medio|dificil) ;;
+    facil|medio|dificil|experto) ;;
     *)
-        echo "Uso: $0 [facil|medio|dificil] [lista_de_modulos]" >&2
+        echo "Uso: $0 [facil|medio|dificil|experto] [lista_de_modulos] [storyline: auto|A|B|C|D|E]" >&2
         exit 1
         ;;
 esac
 
-# Módulos de conocimiento activos (G1-G8). El catálogo G5 siempre está activo.
-MODULES="${2:-g1,g2,g3,g6,g7,g8}"
+# Módulos de conocimiento activos (G1-G12). El catálogo G5 siempre está activo.
+MODULES="${2:-g1,g2,g3,g6,g7,g8,g9,g10,g11,g12}"
 IFS=',' read -ra MODULE_LIST <<< "$MODULES"
+
+STORYLINE="${3:-auto}"
+case "$STORYLINE" in
+    auto|A|B|C|D|E) ;;
+    *) STORYLINE="auto" ;;
+esac
 
 mkdir -p "$STAGING_DIR" "$RUNTIME_DIR"
 
-# Cargar las 12 categorías del catálogo cerrado
+# Cargar las 12 categorías del catálogo cerrado G5
 for cat_file in "${CATALOG_DIR}"/*.sh; do
     # shellcheck source=/dev/null
     source "$cat_file"
 done
 
-# Función auxiliar para elegir un elemento aleatorio de una lista de argumentos
+# Cargar helpers de módulos avanzados G9-G12 si existen
+for adv_mod in g9_identidad_auth g10_persistencia_ejecucion g11_telemetria_fim g12_red_correlacion; do
+    if [[ -f "${BASE_DIR}/engine/modules/${adv_mod}/inject.sh" ]]; then
+        # shellcheck source=/dev/null
+        source "${BASE_DIR}/engine/modules/${adv_mod}/inject.sh"
+    fi
+done
+
 pick_random() {
     local items=("$@")
     local count=${#items[@]}
@@ -48,7 +62,6 @@ pick_random() {
 
 SCENARIO_ID="INC-$(date '+%Y%m%d-%H%M%S')-$(( 100 + RANDOM % 900 ))"
 
-# Variables de salida de la cadena seleccionada
 CHAIN_NAME=""
 CHAIN_THEME_ES=""
 CHAIN_THEME_EN=""
@@ -58,7 +71,6 @@ HINTS_LIST=()
 CATEGORIES_LIST=()
 FALSE_POSITIVES_DESC="Ninguno"
 
-# Helper para añadir una anomalía validada al escenario actual
 add_anomaly() {
     local cat_num="$1"
     shift
@@ -81,7 +93,17 @@ add_anomaly() {
     HINTS_LIST+=("${anom_pista}")
 }
 
-# Helper para añadir falsos positivos realistas (solo en nivel difícil)
+add_raw_stage() {
+    local item_label="$1"
+    local cat_label="$2"
+    local hint_text="$3"
+    local chunk="$4"
+    EMITTED_SCRIPT="${EMITTED_SCRIPT}"$'\n'"${chunk}"$'\n'
+    SELECTED_ITEMS+=("${item_label}")
+    CATEGORIES_LIST+=("${cat_label}")
+    HINTS_LIST+=("${hint_text}")
+}
+
 emit_false_positives() {
     FALSE_POSITIVES_DESC="Tarea cron legítima de disco y verificación normal de inventario"
     cat <<'FPEOF'
@@ -106,10 +128,137 @@ printf "%s %s inventario-api[130]: Healthcheck interno completado (HTTP 200)\n" 
 FPEOF
 }
 
+emit_storyline_A() {
+    CHAIN_NAME="STORY_A_COMPROMISO_CUENTA"
+    CHAIN_THEME_ES="posible compromiso de cuenta con intentos SSH reiterados, alta de acceso auxiliar, delegación sudo y persistencia en segundo plano"
+    CHAIN_THEME_EN="suspected account compromise involving repeated SSH attempts, auxiliary account provisioning, sudo delegation, and background persistence"
+
+    if declare -F g9_emit_real_ssh_activity >/dev/null 2>&1; then
+        add_raw_stage "G9-SSH:Autenticación OpenSSH real (127.0.0.1)" "Identidad y autenticación" \
+            "Se observaron intentos de acceso SSH seguidos de una sesión autenticada en registros del demonio SSH." \
+            "$(g9_emit_real_ssh_activity auth_burst_and_key_login)"
+    fi
+    if declare -F g9_emit_real_account_lifecycle >/dev/null 2>&1; then
+        add_raw_stage "G9-ACCT:Cuenta real svc_ops + sudoers" "Identidad y privilegios" \
+            "Conviene auditar cuentas recién creadas, miembros de grupos administrativos y reglas en sudoers." \
+            "$(g9_emit_real_account_lifecycle svc_ops persistence_sudo)"
+    fi
+    if declare -F g10_emit_ssh_key_and_worker >/dev/null 2>&1; then
+        add_raw_stage "G10-PERSIST:Clave SSH y proceso en /var/tmp" "Persistencia y ejecución" \
+            "Existen indicios de procesos persistentes fuera de rutas estándar y nuevas claves autorizadas." \
+            "$(g10_emit_ssh_key_and_worker svc_ops ops_telemetry_agent)"
+    fi
+    add_anomaly "10" "ssh_bruteforce_hit"
+}
+
+emit_storyline_B() {
+    CHAIN_NAME="STORY_B_PERSISTENCIA_SERVICIO"
+    CHAIN_THEME_ES="instalación de persistencia mediante unidad de servicio, proceso en memoria temporal, socket TCP local y alteración de configuración"
+    CHAIN_THEME_EN="persistence via an undocumented service unit, volatile-memory process execution, local TCP socket activity, and config modification"
+
+    local svc_p port_p
+    svc_p="$(pick_random net-telemetry db-sync-agent sys-health-mon)"
+    port_p="$(pick_random 6443 7443 9199)"
+
+    add_anomaly "02" "$svc_p" "www-data"
+    add_anomaly "01" "telemetry_d" "www-data"
+    if declare -F g12_emit_local_network_pair >/dev/null 2>&1; then
+        add_raw_stage "G12-NET:Par TCP loopback 127.0.0.1:${port_p}" "Red y correlación" \
+            "Se detectó actividad de red local con sockets en escucha y conexión establecida vinculados a procesos internos." \
+            "$(g12_emit_local_network_pair "$port_p" www-data)"
+    else
+        add_anomaly "11" "$port_p" "www-data"
+    fi
+    add_anomaly "12" "app_debug_flag"
+}
+
+emit_storyline_C() {
+    CHAIN_NAME="STORY_C_ABUSO_PRIVILEGIOS"
+    CHAIN_THEME_ES="abuso de privilegios sobre cuentas auxiliares, relajación de ACLs y cambios en archivos sensibles del sistema"
+    CHAIN_THEME_EN="privilege abuse across auxiliary accounts, weakened ACL permissions, and sensitive system file modifications"
+
+    if declare -F g9_emit_real_account_lifecycle >/dev/null 2>&1; then
+        add_raw_stage "G9-ACCT:Modificación real shell/HOME maint_sync" "Identidad y privilegios" \
+            "Una cuenta auxiliar sufrió cambios recientes en shell, directorio HOME y estado de bloqueo." \
+            "$(g9_emit_real_account_lifecycle maint_sync locked_unlock_shell)"
+    fi
+    add_anomaly "08" "sudoers_backup"
+    add_anomaly "03" "acl_backup_write"
+    add_anomaly "12" "hosts_redirect"
+    add_anomaly "10" "sudo_failures"
+}
+
+emit_storyline_D() {
+    CHAIN_NAME="STORY_D_MANIPULACION_EVIDENCIAS"
+    CHAIN_THEME_ES="actividad sospechosa seguida de alteración o truncado de bitácoras y manipulación de permisos/timestamps"
+    CHAIN_THEME_EN="suspicious activity followed by log tampering, truncation, and permission or timestamp alteration"
+
+    if declare -F g9_emit_real_account_lifecycle >/dev/null 2>&1; then
+        add_raw_stage "G9-ACCT:Cuenta svc_ops con privilegios" "Identidad y privilegios" \
+            "Revisa cambios recientes en cuentas y delegaciones sudoers." \
+            "$(g9_emit_real_account_lifecycle svc_ops persistence_sudo)"
+    fi
+    add_anomaly "06" "sys-health-sync" "tmp_collector"
+    if declare -F g11_emit_log_tampering >/dev/null 2>&1; then
+        local tmode="strip_and_truncate"
+        [[ "$DIFFICULTY" == "experto" ]] && tmode="chmod_and_timestomp"
+        add_raw_stage "G11-TAMPER:Manipulación de bitácoras (${tmode})" "Integridad y registros" \
+            "Se detectan inconsistencias de tamaño, permisos o continuidad temporal en bitácoras del sistema." \
+            "$(g11_emit_log_tampering "$tmode")"
+    fi
+}
+
+emit_storyline_E() {
+    CHAIN_NAME="STORY_E_FALSO_POSITIVO"
+    CHAIN_THEME_ES="alertas iniciales por actividad administrativa reciente, procesos de mantenimiento y cambios programados"
+    CHAIN_THEME_EN="initial alerts triggered by recent administrative maintenance, scheduled healthchecks, and approved configuration adjustments"
+
+    FALSE_POSITIVES_DESC="Escenario completo de falso positivo administrativo legítimo (CHG-2026-041 y CHG-2026-118)"
+    if declare -F g9_emit_real_account_lifecycle >/dev/null 2>&1; then
+        add_raw_stage "G9-BENIGN:Cuenta bloqueada documentada CHG-2026-118" "Actividad administrativa legítima" \
+            "Se registró mantenimiento reciente sobre cuentas auxiliares; verifica si corresponde a cambios aprobados." \
+            "$(g9_emit_real_account_lifecycle deploy_aux legit_admin_change)"
+    fi
+    EMITTED_SCRIPT="${EMITTED_SCRIPT}"$'\n'"$(emit_false_positives)"$'\n'
+    # Chequeo legítimo local hacia inventario-api (127.0.0.1:8080)
+    add_raw_stage "G12-BENIGN:Verificación HTTP interna hacia inventario-api:8080" "Red y servicios" \
+        "Existe tráfico local hacia el puerto interno de inventario; valida si corresponde al servicio oficial." \
+        "$(cat <<'BENNET'
+cat <<'BENPY' > /opt/servicios/respaldo/healthcheck_inventario.py
+#!/usr/bin/env python3
+import urllib.request
+try:
+    with urllib.request.urlopen("http://127.0.0.1:8080/", timeout=2) as r:
+        _ = r.read()
+except Exception:
+    pass
+BENPY
+chmod 750 /opt/servicios/respaldo/healthcheck_inventario.py
+mkdir -p /run/lab-init
+cat <<'POSTBEN' >> /run/lab-init/post_boot_activity.sh
+python3 /opt/servicios/respaldo/healthcheck_inventario.py >/dev/null 2>&1 || true
+printf "%s %s healthcheck_inventario[215]: Verificacion HTTP 200 contra 127.0.0.1:8080 aprobada (CHG-2026-041)\n" "$(date '+%b %e %H:%M:%S')" "$(hostname)" >> /var/log/syslog
+POSTBEN
+chmod 700 /run/lab-init/post_boot_activity.sh
+BENNET
+)"
+}
+
 # ==============================================================================
-# Selección de cadenas correlacionadas según dificultad
+# Selección de escenario según storyline explícito o dificultad
 # ==============================================================================
-if [[ "$DIFFICULTY" == "facil" ]]; then
+if [[ "$STORYLINE" != "auto" ]]; then
+    case "$STORYLINE" in
+        A) emit_storyline_A ;;
+        B) emit_storyline_B ;;
+        C) emit_storyline_C ;;
+        D) emit_storyline_D ;;
+        E) emit_storyline_E ;;
+    esac
+    if [[ "$DIFFICULTY" == "dificil" || "$DIFFICULTY" == "experto" ]] && [[ "$STORYLINE" != "E" ]]; then
+        EMITTED_SCRIPT="${EMITTED_SCRIPT}"$'\n'"$(emit_false_positives)"$'\n'
+    fi
+elif [[ "$DIFFICULTY" == "facil" ]]; then
     chain_roll=$(( RANDOM % 4 ))
     worker_p="$(pick_random cache_sync kworker_u telemetry_d idx_agent)"
     port_p="$(pick_random 4812 5052 7443 9199)"
@@ -148,7 +297,7 @@ if [[ "$DIFFICULTY" == "facil" ]]; then
     esac
 
 elif [[ "$DIFFICULTY" == "medio" ]]; then
-    chain_roll=$(( RANDOM % 4 ))
+    chain_roll=$(( RANDOM % 6 ))
     worker_p="$(pick_random cache_sync kworker_u telemetry_d idx_agent)"
     port_p="$(pick_random 4812 5052 7443 9199)"
     svc_p="$(pick_random net-telemetry db-sync-agent sys-health-mon auth-relay)"
@@ -192,11 +341,12 @@ elif [[ "$DIFFICULTY" == "medio" ]]; then
             add_anomaly "09" "$(pick_random opt_helper var_tmp_bin)"
             add_anomaly "12" "$(pick_random hosts_redirect app_debug_flag)"
             ;;
+        4) emit_storyline_B ;;
+        5) emit_storyline_C ;;
     esac
 
-else
-    # DIFÍCIL: 4 anomalías altamente correlacionadas + falsos positivos realistas
-    chain_roll=$(( RANDOM % 3 ))
+elif [[ "$DIFFICULTY" == "dificil" ]]; then
+    chain_roll=$(( RANDOM % 5 ))
     worker_p="$(pick_random cache_sync kworker_u telemetry_d idx_agent)"
     port_p="$(pick_random 4812 5052 7443 9199)"
     svc_p="$(pick_random net-telemetry db-sync-agent sys-health-mon auth-relay)"
@@ -230,15 +380,50 @@ else
             add_anomaly "09" "var_tmp_bin"
             add_anomaly "05" "recent_spike"
             ;;
+        3) emit_storyline_A ;;
+        4) emit_storyline_E ;;
     esac
 
+    if [[ "$CHAIN_NAME" != "STORY_E_FALSO_POSITIVO" ]]; then
+        EMITTED_SCRIPT="${EMITTED_SCRIPT}"$'\n'"$(emit_false_positives)"$'\n'
+    fi
+
+else
+    # EXPERTO: incidentes multi-etapa con correlación completa G9-G12, ruido y/o tampering
+    chain_roll=$(( RANDOM % 4 ))
+    case "$chain_roll" in
+        0)
+            emit_storyline_A
+            add_anomaly "06" "metric-push" "opt_diag"
+            add_anomaly "12" "hosts_redirect"
+            ;;
+        1)
+            emit_storyline_B
+            add_anomaly "09" "opt_helper"
+            add_anomaly "05" "recent_spike"
+            ;;
+        2)
+            emit_storyline_D
+            if declare -F g12_emit_local_network_pair >/dev/null 2>&1; then
+                add_raw_stage "G12-NET:Par TCP loopback 127.0.0.1:7443" "Red y correlación" \
+                    "Conexión local adicional vinculada a actividad de servicio." \
+                    "$(g12_emit_local_network_pair 7443 svc_ops)"
+            fi
+            ;;
+        3)
+            emit_storyline_C
+            if declare -F g11_emit_log_tampering >/dev/null 2>&1; then
+                add_raw_stage "G11-TAMPER:Alteración de permisos y fecha en auth.log" "Integridad y registros" \
+                    "Discrepancia detectada entre bóveda externa de registros y bitácora local." \
+                    "$(g11_emit_log_tampering chmod_and_timestomp)"
+            fi
+            ;;
+    esac
     EMITTED_SCRIPT="${EMITTED_SCRIPT}"$'\n'"$(emit_false_positives)"$'\n'
 fi
 
 # ==============================================================================
-# Inyección de módulos de conocimiento (G1, G2, G3, G6, G7, G8)
-# Cada módulo aporta una inyección de solo lectura / simulación honesta al
-# contenedor. El catálogo G5 (anomalías) siempre está activo.
+# Inyección de módulos de conocimiento (G1-G3, G6-G12)
 # ==============================================================================
 for mod in "${MODULE_LIST[@]}"; do
     mod="${mod//[[:space:]]/}"
@@ -299,6 +484,7 @@ import json
 context = {
     "scenario_id": "${SCENARIO_ID}",
     "difficulty": "${DIFFICULTY}",
+    "storyline": "${STORYLINE}",
     "theme_es": "${CHAIN_THEME_ES}",
     "theme_en": "${CHAIN_THEME_EN}",
     "categories": $(printf '%s\n' "${CATEGORIES_LIST[@]}" | python3 -c 'import sys,json; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))'),
@@ -311,6 +497,7 @@ with open("${STAGING_DIR}/report_context.json", "w", encoding="utf-8") as f:
 manifest = {
     "scenario_id": "${SCENARIO_ID}",
     "difficulty": "${DIFFICULTY}",
+    "storyline": "${STORYLINE}",
     "chain": "${CHAIN_NAME}",
     "anomalies": $(printf '%s\n' "${SELECTED_ITEMS[@]}" | python3 -c 'import sys,json; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))'),
     "false_positives": "${FALSE_POSITIVES_DESC}"
@@ -321,11 +508,10 @@ with open("${RUNTIME_DIR}/last_manifest.json", "w", encoding="utf-8") as f:
 PYEOF
 
 # ==============================================================================
-# Generar /home/auditor/stock/asignacion_revision.txt (en staging) y apagar redactor
+# Generar /home/auditor/stock/asignacion_revision.txt (en staging)
 # ==============================================================================
 if [[ -f "${BASE_DIR}/ai/narrator.py" ]]; then
     python3 "${BASE_DIR}/ai/narrator.py"
 fi
 
-echo "Escenario preparado: ${SCENARIO_ID} (Dificultad: ${DIFFICULTY})"
-
+echo "Escenario preparado: ${SCENARIO_ID} (Dificultad: ${DIFFICULTY}, Storyline: ${STORYLINE})"

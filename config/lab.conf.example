@@ -62,8 +62,9 @@ LAB_CLEAN_ON_EXIT="true"
 
 # --- Módulos de conocimiento activos (además del núcleo G5 siempre activo) ---
 # g1=kernel/modos/syscalls, g2=configuración del sistema, g3=filesystem/montajes,
-# g6=paquetes/repositorios, g7=logs (extensiones), g8=arranque/recuperación
-LAB_ACTIVE_MODULES="g1,g2,g3,g6,g7,g8"
+# g6=paquetes/repositorios, g7=logs (extensiones), g8=arranque/recuperación,
+# g9=identidad/autenticación, g10=persistencia/ejecución, g11=telemetría/FIM, g12=red/correlación
+LAB_ACTIVE_MODULES="g1,g2,g3,g6,g7,g8,g9,g10,g11,g12"
 
 # Directorio del host Lubuntu con una imagen de evidencia montada (solo lectura)
 # para prácticas G3 (montaje ro,loop,noexec,nodev,nosuid). Vacío = sin evidencia.

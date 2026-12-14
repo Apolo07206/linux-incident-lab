@@ -2,8 +2,8 @@
 
 **Laboratorio autónomo de investigación Blue Team, SOC L1 y análisis de incidentes en Linux**, diseñado para hardware modesto (**4 GB de RAM**), funcionamiento **offline** tras la instalación inicial y acceso remoto mediante **SSH** desde una estación de análisis.
 
-> **Estado actual del proyecto:** Versión **G1–G8**: núcleo **G5** (procesos/servicios/systemd) más módulos de conocimiento **G1** (kernel/modos/syscalls), **G2** (configuración del sistema), **G3** (filesystem/montajes), **G4** (usuarios/permisos), **G6** (paquetes/repositorios), **G7** (logs) y **G8** (arranque/recuperación).  
-> **Licencia:** [MIT License](LICENSE) · [`docs/arquitectura_y_modulos.md`](docs/arquitectura_y_modulos.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`SECURITY.md`](SECURITY.md)
+> **Estado actual del proyecto:** Versión **G1–G12**: núcleo **G5** + módulos **G1–G8** + módulos avanzados **G9** (identidad/SSH real), **G10** (persistencia/`/proc`), **G11** (telemetría/capacidades/FIM/anti-tampering) y **G12** (red loopback/correlación), con dificultades hasta **Experto** y escenarios narrativos **A–E**.  
+> **Licencia:** [MIT License](LICENSE) · [`docs/arquitectura_y_modulos.md`](docs/arquitectura_y_modulos.md) · [`docs/guia_investigacion_g9_g12.md`](docs/guia_investigacion_g9_g12.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`SECURITY.md`](SECURITY.md)
 
 ---
 
@@ -108,7 +108,7 @@ cd linux-incident-lab
 ```bash
 chmod +x lab.sh setup_and_run.sh engine/scenario_generator.sh engine/cleanup.sh
 chmod +x engine/catalog/*.sh engine/modules/*/inject.sh engine/modules/g3_filesystem/host/*.sh
-chmod +x docker/entrypoint.sh docker/shims/*
+chmod +x engine/telemetry/*.py docker/entrypoint.sh docker/shims/*
 chmod +x ai/narrator.py
 ```
 
@@ -170,11 +170,12 @@ cat ~/stock/asignacion_revision.txt
    - `2. Consultar información del laboratorio.`
    - `3. Salir.`
 2. **Crear un nuevo escenario:** Pulsa `1` y presiona Enter.
-3. **Seleccionar la dificultad:** Elige entre `1. Fácil.`, `2. Medio.` o `3. Difícil.`.
+3. **Seleccionar la dificultad:** Elige entre `1. Fácil.`, `2. Medio.`, `3. Difícil.` o `4. Experto.` (y opcionalmente un escenario narrativo `A–E` en modo CLI).
 4. **Significado de cada dificultad:**
    - **Fácil**: genera 2 anomalías directamente relacionadas, evidencias claras y pistas generales en el reporte.
    - **Medio**: genera 3 anomalías distribuidas entre distintos directorios (`/etc`, `/opt`, `/var`, `/dev/shm`), procesos/servicios menos evidentes y pistas indirectas.
    - **Difícil**: genera 4 anomalías correlacionadas entre procesos, servicios, archivos y registros, **más falsos positivos legítimos** (por ejemplo, una tarea `cron` administrativa aprobada y un *healthcheck* normal en `syslog`) para entrenar discriminación de ruido.
+   - **Experto**: encadena escenarios multi-etapa (`A–E`) combinando identidad real (`G9`), persistencia y `/proc` (`G10`), manipulación controlada de logs verificable contra bóveda (`G11`), actividad TCP loopback (`G12`) y ruido legítimo.
 5. **Qué ocurre internamente al preparar el escenario:**
    - `lab.sh` detiene cualquier contenedor previo con `engine/cleanup.sh`.
    - `engine/scenario_generator.sh` elige una cadena correlacionada del catálogo cerrado (`engine/catalog/01..12`), parametriza funciones Bash fijas y genera `runtime/staging/apply_scenario.sh`, `runtime/staging/report_context.json` y el manifiesto privado del host `runtime/last_manifest.json`.
@@ -199,10 +200,23 @@ cat ~/stock/asignacion_revision.txt
 
 **Uso sin menú (modo servidor / headless en Lubuntu):**
 ```bash
-./lab.sh --start medio   # Prepara e inicia el laboratorio en segundo plano (facil|medio|dificil)
-./lab.sh --status        # Muestra IP, puerto, estado y consumo real de RAM (funciona sin lab.conf)
-./lab.sh --stop          # Detiene y limpia el contenedor (funciona sin lab.conf)
-./lab.sh --help          # Muestra la ayuda rápida de opciones (funciona sin lab.conf)
+./lab.sh --start medio           # Prepara e inicia el laboratorio (facil|medio|dificil|experto)
+./lab.sh --start experto D       # Inicia dificultad experto con escenario narrativo D (auto|A|B|C|D|E)
+./lab.sh --status                # Muestra IP, puerto, estado y consumo real de RAM (funciona sin lab.conf)
+./lab.sh --stop                  # Detiene y limpia el contenedor (funciona sin lab.conf)
+./lab.sh --help                  # Muestra la ayuda rápida de opciones (funciona sin lab.conf)
+```
+
+**Herramienta forense dentro del contenedor (`auditor`):**
+```bash
+lab-telemetry capabilities       # Capacidades reales del contenedor y modo activo (auditd vs FIM+/proc)
+lab-telemetry identity           # Diff de passwd, shadow, group y sudoers (G9)
+lab-telemetry fim                # Alertas FIM SHA-256, permisos, inodos y timestomping (G11)
+lab-telemetry tampering          # Detección de manipulación de logs contra bóveda sellada (G11)
+lab-telemetry processes          # Procesos activos y finalizados con PID/PPID/UID/EUID/exe/cwd (G10)
+lab-telemetry network            # Sockets TCP/UDP LISTEN y ESTABLISHED mapeados a PID/UID (G12)
+lab-telemetry events --sev high  # Eventos normalizados JSONL filtrables por usuario/PID/IP/severidad/procedencia
+lab-telemetry correlate          # Pivotes de correlación cruzada (usuario, IP, PID, archivo)
 ```
 
 ---
@@ -260,12 +274,15 @@ flowchart TD
 | `engine/scenario_generator.sh` | Correlacionador de incidentes según dificultad y generador del contexto sanitizado. |
 | `engine/cleanup.sh` | Limpieza segura de contenedor y temporales sin usar `rm -rf` destructivo. |
 | `engine/catalog/` | Catálogo cerrado de 12 categorías G5 (`01_procesos.sh` a `12_configuracion.sh`) con funciones Bash fijas y listas blancas. |
-| `engine/modules/` | Módulos de conocimiento G1–G8 (`g1_kernel`, `g2_config_sistema`, `g3_filesystem`, `g6_paquetes`, `g7_logs`, `g8_arranque`): `inject.sh` (inyección de solo lectura/simulación honesta), fichas de referencia del analista y auxiliares de host (montaje de evidencia G3, guía de arranque G8). |
+| `engine/modules/` | Módulos de conocimiento **G1–G12** (`g1..g3`, `g6..g8`, más `g9_identidad_auth`, `g10_persistencia_ejecucion`, `g11_telemetria_fim`, `g12_red_correlacion`). |
+| `engine/telemetry/` | Pipeline de telemetría real (`capability_probe.py`, `identity_audit.py`, `proc_net_collector.py`, `fim_monitor.py`, `event_normalizer.py`, `correlator.py`, `run_pipeline.py`). |
 | `setup_and_run.sh` | Preparación del host Lubuntu: instala paquetes que falten, arranca docker, agrega al grupo docker, valida requisitos y ejecuta `./lab.sh`. |
 | `docs/guia_investigacion_g1_g8.md` | Metodología SOC L1/DFIR para los módulos G1–G8: hipótesis, correlación, MITRE ATT&CK y contención. |
+| `docs/guia_investigacion_g9_g12.md` | Guía de investigación G9–G12, uso de `lab-telemetry`, procedencia de eventos y escenarios `A–E`. |
+| `tests/test_lab_telemetry.py` | Suite automatizada de pruebas reales de telemetría, FIM, sockets loopback, correlación y regresión. |
 | `ai/` | Orquestador `narrator.py` y plantillas `templates_bilingual.json`. |
 | `ai/backends/` | Backends desacoplados: `template_backend.py` (por defecto/respaldo), `llamacpp_backend.py` (experimental) y `bitnet_backend.py` (experimental). |
-| `docs/arquitectura_y_modulos.md` | Contrato de diseño modular para futuras etapas (G6+). |
+| `docs/arquitectura_y_modulos.md` | Contrato modular y documentación de capacidades/limitaciones G1–G12. |
 | `runtime/` | Directorio local excluido de Git (`ssh_keys/`, `staging/`, `last_manifest.json`). |
 
 ---
@@ -307,14 +324,16 @@ flowchart TD
 
 ---
 
-## 10. Progresión futura (G9+)
+## 10. Verificación y pruebas automatizadas
 
-El laboratorio cubre los módulos **G1 a G8** (núcleo G5 + módulos de conocimiento G1, G2, G3, G4, G6, G7 y G8). Para próximas etapas, [`docs/arquitectura_y_modulos.md`](docs/arquitectura_y_modulos.md) define cómo integrar sin romper el núcleo:
-- Análisis de tráfico de red (PCAP simulados)
-- Windows Event Logs y Sysmon
-- Active Directory
-- DFIR avanzado (líneas de tiempo, integridad de artefactos)
-- Detección de amenazas, automatización SOC y SIEM
+Para validar sintaxis, colectores de telemetría G9–G12, FIM, detección de log tampering, normalización y regresión de escenarios:
+
+```bash
+python3 -B -m py_compile engine/telemetry/*.py ai/*.py ai/backends/*.py
+python3 -B tests/test_lab_telemetry.py
+```
+
+Consulta [`docs/arquitectura_y_modulos.md`](docs/arquitectura_y_modulos.md) para ver qué comprobaciones dependen de ejecutar el contenedor Docker en un host real (como autenticación OpenSSH real en puerto 22, `useradd`/`chpasswd` dentro del contenedor o `auditd` con `CAP_AUDIT_CONTROL`).
 
 ---
 

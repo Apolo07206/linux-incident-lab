@@ -4,6 +4,7 @@ import {
   FileText,
   Layers,
   Activity,
+  GitBranch,
   Play,
   Square,
   Save,
@@ -11,33 +12,39 @@ import {
 import { CatalogModulesView } from './components/CatalogModulesView';
 import { LogsTraceabilityView } from './components/LogsTraceabilityView';
 import { DiagnosticsGuideView } from './components/DiagnosticsGuideView';
+import { TelemetryCorrelationView } from './components/TelemetryCorrelationView';
 import type {
   CatalogItem,
   Difficulty,
   KnowledgeModule,
   LabStatusResponse,
+  StorylineOption,
   TerminalHistoryEntry,
 } from './types';
 
-type NavTab = 'investigate' | 'logs' | 'catalog' | 'diagnostics';
+type NavTab = 'investigate' | 'telemetry' | 'logs' | 'catalog' | 'diagnostics';
+
+const ALL_DEFAULT_MODULES = ['g1', 'g2', 'g3', 'g6', 'g7', 'g8', 'g9', 'g10', 'g11', 'g12'];
 
 const QUICK_COMMANDS = [
   'cat ~/stock/asignacion_revision.txt',
+  'lab-telemetry capabilities',
+  'lab-telemetry correlate',
+  'lab-telemetry fim',
+  'lab-telemetry tampering',
+  'ps -ef',
+  'ss -tulnap',
   'systemctl list-units --all',
-  'ps aux',
-  'ss -tulnp',
   'journalctl -p warning',
-  'journalctl -b -1',
   'lastb',
   'dpkg -V lab-integridad-demo',
-  'find / -perm -4000',
 ];
 
-const NOTES_TEMPLATE = `Módulo:            G5
+const NOTES_TEMPLATE = `Módulo:            G5 / G9-G12
 Escenario:         
 Hipótesis inicial: 
 Evidencias correlacionadas:
-  - (fuente, marca de tiempo, identidad, conclusión)
+  - (fuente, marca de tiempo, identidad, PID/IP, conclusión)
 Actividad legítima descartada:
 Persistencia/mecanismo:
 Contención propuesta:
@@ -47,7 +54,8 @@ const EMPTY_STATUS: LabStatusResponse = {
   active: false,
   hostname: 'srv-ops-01',
   difficulty: null,
-  modules: ['g1', 'g2', 'g3', 'g6', 'g7', 'g8'],
+  storyline: 'auto',
+  modules: ALL_DEFAULT_MODULES,
   scenarioId: null,
   assignmentText: '',
   reportContext: null,
@@ -60,20 +68,35 @@ const EMPTY_STATUS: LabStatusResponse = {
     cronLog: [],
     journalUnits: {},
   },
+  telemetry: {
+    capabilities: {
+      telemetry_mode: 'container_restricted_fim_proc',
+      auditd_available: false,
+      inotify_available: true,
+      tcpdump_usable: false,
+      nft_usable: false,
+      documented_limitations: [],
+    },
+    events: [],
+    correlations: [],
+    countsByCategory: {},
+    countsBySeverity: {},
+    countsByProvenance: {},
+    identityAnomalies: [],
+    fimAlerts: [],
+    tamperFindings: [],
+    processes: [],
+    finishedProcesses: [],
+    connections: [],
+  },
   notesText: '',
 };
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('investigate');
   const [difficulty, setDifficulty] = useState<Difficulty>('facil');
-  const [selectedModules, setSelectedModules] = useState<string[]>([
-    'g1',
-    'g2',
-    'g3',
-    'g6',
-    'g7',
-    'g8',
-  ]);
+  const [storyline, setStoryline] = useState<StorylineOption>('auto');
+  const [selectedModules, setSelectedModules] = useState<string[]>(ALL_DEFAULT_MODULES);
   const [status, setStatus] = useState<LabStatusResponse>(EMPTY_STATUS);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [modules, setModules] = useState<KnowledgeModule[]>([]);
@@ -132,7 +155,7 @@ export default function App() {
       const res = await fetch(`/api/lab/generate?revealManifest=${revealManifest ? '1' : '0'}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ difficulty, modules: selectedModules }),
+        body: JSON.stringify({ difficulty, storyline, modules: selectedModules }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -144,13 +167,7 @@ export default function App() {
         {
           id: `${Date.now()}`,
           command: 'cat /etc/motd',
-          output: [
-            ...(asciiBanner ? [asciiBanner, ''] : []),
-            '========================================================================',
-            ' srv-ops-01 :: SOC L1 / Blue Team Incident Lab (Acceso monitoreado)',
-            ' Orden de trabajo: ~/stock/asignacion_revision.txt',
-            '========================================================================',
-          ].join('\n'),
+          output: asciiBanner ? asciiBanner : '(sin banner)',
           exitCode: 0,
           timestamp: new Date().toLocaleTimeString(),
         },
@@ -243,6 +260,7 @@ export default function App() {
 
   const navItems: { id: NavTab; label: string; icon: React.ReactNode }[] = [
     { id: 'investigate', label: 'Consola de investigación', icon: <TerminalIcon className="w-4 h-4" /> },
+    { id: 'telemetry', label: 'Telemetría y correlación', icon: <GitBranch className="w-4 h-4" /> },
     { id: 'logs', label: 'Logs y trazabilidad', icon: <Activity className="w-4 h-4" /> },
     { id: 'catalog', label: 'Catálogo G5 y módulos', icon: <Layers className="w-4 h-4" /> },
     { id: 'diagnostics', label: 'Diagnóstico y guía SOC', icon: <FileText className="w-4 h-4" /> },
@@ -284,12 +302,13 @@ export default function App() {
               <div className="text-xs font-medium text-slate-500 mb-1.5">
                 Dificultad del escenario
               </div>
-              <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-md">
+              <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-md">
                 {(
                   [
                     ['facil', 'Fácil'],
                     ['medio', 'Medio'],
                     ['dificil', 'Difícil'],
+                    ['experto', 'Experto'],
                   ] as const
                 ).map(([val, label]) => (
                   <button
@@ -306,6 +325,25 @@ export default function App() {
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div>
+              <label htmlFor="storyline-select" className="block text-xs font-medium text-slate-500 mb-1.5">
+                Escenario narrativo (A–E)
+              </label>
+              <select
+                id="storyline-select"
+                value={storyline}
+                onChange={(e) => setStoryline(e.target.value as StorylineOption)}
+                className="w-full border border-slate-300 rounded-md px-2.5 py-1.5 text-xs bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              >
+                <option value="auto">Automático (por dificultad)</option>
+                <option value="A">A · Compromiso de cuenta</option>
+                <option value="B">B · Persistencia de servicio</option>
+                <option value="C">C · Abuso de privilegios</option>
+                <option value="D">D · Manipulación de logs</option>
+                <option value="E">E · Falso positivo legítimo</option>
+              </select>
             </div>
 
             {status.active && (
@@ -545,6 +583,8 @@ export default function App() {
               </div>
             </div>
           )}
+
+          {activeTab === 'telemetry' && <TelemetryCorrelationView status={status} />}
 
           {activeTab === 'logs' && (
             <LogsTraceabilityView

@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# linux-incident-lab - Herramienta de consulta forense para analistas (G9-G12)
+# ==============================================================================
+# Permite al analista 'auditor' consultar telemetría recolectada, capacidades
+# reales del contenedor, alertas FIM, detección de manipulación de logs, eventos
+# normalizados filtrables y correlaciones, sin revelar soluciones del manifiesto.
+# ==============================================================================
+
+set -u
+
+TDIR="/var/lib/lab-telemetry"
+PY_DIR="/opt/lab-telemetry"
+
+usage() {
+    cat <<'EOF'
+Uso: lab-telemetry <subcomando> [opciones]
+
+Subcomandos disponibles:
+  capabilities          Muestra capacidades reales del contenedor y modo activo
+  identity              Muestra cambios detectados en cuentas, grupos y sudoers (G9)
+  fim                   Muestra alertas de integridad de archivos SHA-256 (G11)
+  tampering             Muestra evidencias de manipulación de logs contra bóveda (G11)
+  processes             Muestra procesos activos y procesos finalizados (/proc, G10)
+  network               Muestra sockets locales y mapeo PID/UID (/proc/net, G12)
+  events [filtros]      Lista eventos normalizados (--user U --pid P --ip IP --sev S --cat C)
+  correlate             Muestra correlaciones cruzadas por usuario, IP, PID y archivo
+EOF
+}
+
+if [[ $# -eq 0 ]]; then
+    usage
+    exit 0
+fi
+
+SUBCMD="$1"
+shift
+
+case "$SUBCMD" in
+    capabilities)
+        if [[ -f "${TDIR}/capabilities.json" ]]; then
+            cat "${TDIR}/capabilities.json"
+        elif [[ -f "${PY_DIR}/capability_probe.py" ]]; then
+            python3 "${PY_DIR}/capability_probe.py"
+        else
+            echo "[!] Sin datos de capacidades disponibles." >&2
+            exit 1
+        fi
+        ;;
+    identity)
+        if [[ -f "${TDIR}/identity_diff.json" ]]; then
+            cat "${TDIR}/identity_diff.json"
+        else
+            echo "[i] Sin diff previo de identidad; mostrando correlación actual de auth.log:"
+            python3 "${PY_DIR}/identity_audit.py" correlate-auth
+        fi
+        ;;
+    fim)
+        if [[ -f "${TDIR}/fim_alerts.json" ]]; then
+            cat "${TDIR}/fim_alerts.json"
+        else
+            echo "[i] No hay reporte FIM almacenado aún."
+        fi
+        ;;
+    tampering)
+        if [[ -f "${TDIR}/tamper_report.json" ]]; then
+            cat "${TDIR}/tamper_report.json"
+        else
+            echo '{"tampering_detected": false, "findings": []}'
+        fi
+        ;;
+    processes)
+        python3 - "${TDIR}" <<'PYEOF'
+import json, sys
+from pathlib import Path
+tdir = Path(sys.argv[1])
+snap = tdir / "proc_snapshot.json"
+diff = tdir / "proc_diff.json"
+out = {}
+if snap.is_file():
+    d = json.loads(snap.read_text(encoding="utf-8"))
+    out["captured_at"] = d.get("captured_at")
+    out["process_count"] = d.get("process_count")
+    out["processes"] = d.get("processes", [])
+if diff.is_file():
+    d2 = json.loads(diff.read_text(encoding="utf-8"))
+    out["finished_processes"] = d2.get("finished_processes", [])
+print(json.dumps(out, ensure_ascii=False, indent=2))
+PYEOF
+        ;;
+    network)
+        python3 - "${TDIR}" <<'PYEOF'
+import json, sys
+from pathlib import Path
+snap = Path(sys.argv[1]) / "proc_snapshot.json"
+if snap.is_file():
+    d = json.loads(snap.read_text(encoding="utf-8"))
+    print(json.dumps(d.get("network_connections", []), ensure_ascii=False, indent=2))
+else:
+    print("[]")
+PYEOF
+        ;;
+    events)
+        python3 - "${TDIR}/events.jsonl" "$@" <<'PYEOF'
+import json, sys
+from pathlib import Path
+
+epath = Path(sys.argv[1])
+args = sys.argv[2:]
+filters = {}
+i = 0
+while i < len(args):
+    if args[i] in ("--user", "--pid", "--ip", "--sev", "--cat", "--prov") and i + 1 < len(args):
+        filters[args[i]] = args[i + 1]
+        i += 2
+    else:
+        i += 1
+
+if not epath.is_file():
+    print("[]")
+    sys.exit(0)
+
+out = []
+for line in epath.read_text(encoding="utf-8").splitlines():
+    if not line.strip():
+        continue
+    ev = json.loads(line)
+    if "--user" in filters and ev.get("user") != filters["--user"]:
+        continue
+    if "--pid" in filters and str(ev.get("pid")) != filters["--pid"]:
+        continue
+    if "--ip" in filters and filters["--ip"] not in (ev.get("src_ip"), ev.get("dst_ip")):
+        continue
+    if "--sev" in filters and ev.get("severity") != filters["--sev"]:
+        continue
+    if "--cat" in filters and ev.get("category") != filters["--cat"]:
+        continue
+    if "--prov" in filters and ev.get("provenance") != filters["--prov"]:
+        continue
+    out.append(ev)
+
+print(json.dumps(out, ensure_ascii=False, indent=2))
+PYEOF
+        ;;
+    correlate)
+        if [[ -f "${TDIR}/correlation_report.json" ]]; then
+            cat "${TDIR}/correlation_report.json"
+        else
+            echo '{"correlations": []}'
+        fi
+        ;;
+    -h|--help|help)
+        usage
+        ;;
+    *)
+        echo "Subcomando desconocido: ${SUBCMD}" >&2
+        usage >&2
+        exit 1
+        ;;
+esac
