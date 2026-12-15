@@ -57,12 +57,17 @@ RUN mkdir -p /var/run/sshd /etc/ssh/host_keys_persist /usr/local/share/linux-inc
     && rm -rf /etc/update-motd.d/* /run/motd.dynamic /etc/legal /etc/issue /etc/issue.net
 
 # Crear el usuario investigador 'auditor' con shell bash y directorio de trabajo.
+# -l (--no-log-init) evita crear /var/log/lastlog disperso gigante en Docker.
 # Se evita darle acceso sudo sin restricción; su perfil simula un analista SOC L1
 # con cuenta operativa estándar (las escaladas o anomalías se gestionan por escenario).
-RUN useradd -m -s /bin/bash -u 1000 auditor \
+RUN useradd -l -m -s /bin/bash -u 1000 auditor \
     && mkdir -p /home/auditor/stock /home/auditor/notas_investigacion \
     && chown -R auditor:auditor /home/auditor \
-    && chmod 750 /home/auditor
+    && chmod 750 /home/auditor \
+    && rm -f /etc/cron.daily/apt-compat /etc/cron.daily/dpkg /etc/cron.d/e2scrub_all \
+    && mkdir -p /etc/security/limits.d \
+    && printf '* soft nofile 1024\n* hard nofile 4096\n' > /etc/security/limits.d/99-lab-nofile.conf \
+    && chmod 644 /etc/security/limits.d/99-lab-nofile.conf
 
 # Crear estructura realista de un servidor Linux operativo (actividad base legítima)
 # para evitar un contenedor vacío y obligar a diferenciar lo normal de lo anómalo.
@@ -113,8 +118,13 @@ RUN chmod 755 /opt/lab-telemetry/*.py && chmod 644 /etc/audit/rules.d/lab-g11.ru
 COPY docker/entrypoint.sh /usr/local/sbin/entrypoint.sh
 RUN chmod 750 /usr/local/sbin/entrypoint.sh
 
-# Asegurar que /usr/local/bin esté siempre al inicio del PATH estándar
-RUN echo 'export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"' >> /etc/profile
+# Instalar archivos de inicio de shell auditados, deterministas y no bloqueantes
+COPY docker/shell/etc_profile /etc/profile
+COPY docker/shell/etc_bash.bashrc /etc/bash.bashrc
+COPY docker/shell/auditor_profile /home/auditor/.profile
+COPY docker/shell/auditor_bashrc /home/auditor/.bashrc
+RUN chmod 644 /etc/profile /etc/bash.bashrc /home/auditor/.profile /home/auditor/.bashrc \
+    && chown auditor:auditor /home/auditor/.profile /home/auditor/.bashrc
 
 # Exponer únicamente el puerto SSH interno del contenedor
 EXPOSE 22

@@ -1,0 +1,14 @@
+# /etc/profile - Perfil global de login no bloqueante (linux-incident-lab)
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+umask 022
+unset TMOUT
+
+if [ -n "${BASH_VERSION:-}" ]; then
+    case $- in
+        *i*)
+            if [ -r /etc/bash.bashrc ]; then
+                . /etc/bash.bashrc
+            fi
+            ;;
+    esac
+fi

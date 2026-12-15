@@ -1,0 +1,26 @@
+# ~/.bashrc - Configuración interactiva del usuario auditor (linux-incident-lab)
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+# Salir inmediatamente en shells no interactivas
+case $- in
+    *i*) ;;
+    *) return ;;
+esac
+
+unset TMOUT
+PROMPT_COMMAND=''
+
+# Desactivar XON/XOFF para impedir congelamiento accidental por Ctrl+S
+stty -ixon 2>/dev/null || true
+
+HISTCONTROL=ignoreboth
+HISTSIZE=1000
+HISTFILESIZE=2000
+shopt -s histappend
+shopt -s checkwinsize
+
+PS1='\u@\h:\w\$ '
+
+alias ls='ls --color=auto'
+alias ll='ls -la'
+alias grep='grep --color=auto'

@@ -1,0 +1,9 @@
+# ~/.profile - Perfil de login del usuario auditor (linux-incident-lab)
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+unset TMOUT
+
+if [ -n "${BASH_VERSION:-}" ]; then
+    if [ -r "${HOME}/.bashrc" ]; then
+        . "${HOME}/.bashrc"
+    fi
+fi

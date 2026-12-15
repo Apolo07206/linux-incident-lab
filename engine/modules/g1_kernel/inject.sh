@@ -12,9 +12,22 @@ emit_g1_kernel() {
 # --- [MOD-G1] Kernel, modos de ejecución y syscalls (consulta de solo lectura) ---
 # Proceso residente de referencia para inspección vía /proc (usuario www-data)
 cat <<'PYEOF' > /opt/servicios/inventario/.sys_probe.py
+import signal
 import time
-while True:
-    time.sleep(60)
+
+running = True
+
+
+def _stop(_signum, _frame):
+    global running
+    running = False
+
+
+signal.signal(signal.SIGTERM, _stop)
+signal.signal(signal.SIGINT, _stop)
+
+while running:
+    time.sleep(5)
 PYEOF
 chmod 644 /opt/servicios/inventario/.sys_probe.py
 if ! pgrep -f "inventario/.sys_probe.py" >/dev/null 2>&1; then

@@ -333,6 +333,361 @@ class LabTelemetryTests(unittest.TestCase):
                 timeout=15,
             )
 
+    def _setup_isolated_lab_workspace(self, tmp_dir: Path) -> tuple[Path, Path, Path, Path]:
+        ws = tmp_dir / "ws"
+        ws.mkdir(parents=True)
+        shutil.copy2(ROOT_DIR / "lab.sh", ws / "lab.sh")
+        os.chmod(ws / "lab.sh", 0o755)
+        for sub in ("config", "engine", "ai", "public"):
+            src = ROOT_DIR / sub
+            if src.exists():
+                shutil.copytree(src, ws / sub)
+
+        mock_bin = tmp_dir / "mock_bin"
+        mock_bin.mkdir(parents=True)
+        calls_log = tmp_dir / "docker_calls.log"
+        state_file = tmp_dir / "container_state.txt"
+
+        mock_docker = mock_bin / "docker"
+        mock_docker.write_text(
+            f"""#!/usr/bin/env bash
+set -euo pipefail
+LOG_FILE="{calls_log}"
+STATE_FILE="{state_file}"
+printf '%s\\n' "$*" >> "$LOG_FILE"
+
+cmd="${{1:-}}"
+shift || true
+
+case "$cmd" in
+    info)
+        exit 0
+        ;;
+    image)
+        if [[ "${{1:-}}" == "inspect" ]]; then
+            exit 0
+        fi
+        ;;
+    ps)
+        show_all=0
+        for a in "$@"; do
+            [[ "$a" == "-a" ]] && show_all=1
+        done
+        if [[ -f "$STATE_FILE" ]]; then
+            st="$(cat "$STATE_FILE")"
+            if [[ "$st" == "running" ]] || [[ "$show_all" -eq 1 && -n "$st" ]]; then
+                echo "linux-incident-lab"
+            fi
+        fi
+        exit 0
+        ;;
+    create)
+        echo "created" > "$STATE_FILE"
+        echo "mock-cid-01"
+        exit 0
+        ;;
+    cp)
+        exit 0
+        ;;
+    start)
+        if [[ "${{MOCK_DOCKER_CRASH_ON_START:-0}}" == "1" ]]; then
+            echo "exited" > "$STATE_FILE"
+        else
+            echo "running" > "$STATE_FILE"
+        fi
+        exit 0
+        ;;
+    exec)
+        if [[ -f "$STATE_FILE" && "$(cat "$STATE_FILE")" == "running" ]]; then
+            exit 0
+        fi
+        exit 1
+        ;;
+    logs)
+        echo "[mock-logs] container output"
+        exit 0
+        ;;
+    stats)
+        echo " Consumo real  : RAM 54MiB / 768MiB | CPU 0.10%"
+        exit 0
+        ;;
+    stop)
+        if [[ -f "$STATE_FILE" ]]; then
+            echo "exited" > "$STATE_FILE"
+        fi
+        exit 0
+        ;;
+    rm)
+        rm -f "$STATE_FILE"
+        exit 0
+        ;;
+esac
+exit 0
+""",
+            encoding="utf-8",
+        )
+        os.chmod(mock_docker, 0o755)
+
+        conf_path = ws / "config" / "lab.conf"
+        conf_path.write_text(
+            "\n".join([
+                'LAB_CONTAINER_NAME="linux-incident-lab"',
+                'LAB_IMAGE_NAME="linux-incident-lab:g5"',
+                'LAB_HOSTNAME="srv-ops-01"',
+                'LAB_SSH_BIND_IP="127.0.0.1"',
+                'LAB_SSH_PORT="2222"',
+                'LAB_AUDITOR_USER="auditor"',
+                'LAB_AUDITOR_PASS="TestPassSecure_2026!"',
+                'LAB_MEM_LIMIT="512m"',
+                'LAB_MEM_SWAP_LIMIT="512m"',
+                'LAB_CPU_LIMIT="1.0"',
+                'LAB_PIDS_LIMIT="128"',
+                'AI_ENGINE="none"',
+                'LAB_CLEAN_ON_EXIT="true"',
+                'LAB_ACTIVE_MODULES="g1,g2,g3,g6,g7,g8,g9,g10,g11,g12"',
+            ]) + "\n",
+            encoding="utf-8",
+        )
+        return ws, mock_bin, calls_log, state_file
+
+    def test_07_lab_lifecycle_menu_exit_and_resource_floors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, mock_bin, calls_log, state_file = self._setup_isolated_lab_workspace(Path(tmp))
+            env = {
+                **os.environ,
+                "PATH": f"{mock_bin}:{os.environ.get('PATH', '')}",
+                "AI_ENGINE": "none",
+            }
+
+            # 1) Iniciar escenario desde el menú (1 -> 1) y salir del menú (3)
+            res = subprocess.run(
+                ["bash", str(ws / "lab.sh")],
+                cwd=str(ws),
+                env=env,
+                input="1\n1\n3\n",
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=30,
+            )
+
+            self.assertIn("LABORATORIO ACTIVO Y LISTO", res.stdout)
+            self.assertIn("permanece activo en segundo plano", res.stdout)
+            self.assertIn("aplicando piso 768m", res.stderr)
+            self.assertIn("aplicando piso 1024m", res.stderr)
+            self.assertIn("aplicando piso 256", res.stderr)
+
+            # Verificar que el contenedor SIGUE encendido al salir del menú
+            self.assertTrue(state_file.is_file())
+            self.assertEqual(state_file.read_text(encoding="utf-8").strip(), "running")
+
+            calls = calls_log.read_text(encoding="utf-8").splitlines()
+            create_calls = [c for c in calls if c.startswith("create ")]
+            self.assertEqual(len(create_calls), 1)
+            self.assertNotIn("--rm", create_calls[0])
+            self.assertIn("--memory=768m", create_calls[0])
+            self.assertIn("--memory-swap=1024m", create_calls[0])
+            self.assertIn("--pids-limit=256", create_calls[0])
+
+            start_idx = next(i for i, c in enumerate(calls) if c.startswith("start "))
+            calls_after_start = calls[start_idx + 1 :]
+            self.assertFalse(any(c.startswith(("stop ", "rm ")) for c in calls_after_start))
+
+            # 2) Verificar --status refleja pisos y estado running
+            st_res = subprocess.run(
+                ["bash", str(ws / "lab.sh"), "--status"],
+                cwd=str(ws),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=15,
+            )
+            self.assertIn("EN EJECUCIÓN", st_res.stdout)
+            self.assertIn("768m", st_res.stdout)
+            self.assertIn("1024m", st_res.stdout)
+            self.assertIn("PIDs: 256", st_res.stdout)
+
+            # 3) Solo --stop debe detener y eliminar el contenedor
+            stop_res = subprocess.run(
+                ["bash", str(ws / "lab.sh"), "--stop"],
+                cwd=str(ws),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=15,
+            )
+            self.assertIn("detenido y eliminado", stop_res.stdout)
+            self.assertFalse(state_file.exists())
+
+    def test_08_lab_preserves_crashed_container_for_inspection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, mock_bin, calls_log, state_file = self._setup_isolated_lab_workspace(Path(tmp))
+            env = {
+                **os.environ,
+                "PATH": f"{mock_bin}:{os.environ.get('PATH', '')}",
+                "AI_ENGINE": "none",
+                "MOCK_DOCKER_CRASH_ON_START": "1",
+            }
+
+            res = subprocess.run(
+                ["bash", str(ws / "lab.sh"), "--start", "facil"],
+                cwd=str(ws),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("docker ps -a", res.stderr)
+
+            # El contenedor fallido no debe borrarse tras docker start para poder inspeccionar logs
+            self.assertTrue(state_file.is_file())
+            self.assertEqual(state_file.read_text(encoding="utf-8").strip(), "exited")
+            calls = calls_log.read_text(encoding="utf-8").splitlines()
+            start_idx = next(i for i, c in enumerate(calls) if c.startswith("start "))
+            self.assertFalse(any(c.startswith("rm ") for c in calls[start_idx + 1 :]))
+
+    def test_09_sshd_config_and_shell_startup_non_blocking(self) -> None:
+        sshd_cfg = (ROOT_DIR / "docker" / "sshd_config").read_text(encoding="utf-8")
+        active_lines = [
+            ln.strip()
+            for ln in sshd_cfg.splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+        cfg_map: dict[str, str] = {}
+        for ln in active_lines:
+            parts = ln.split(None, 1)
+            if len(parts) == 2:
+                cfg_map[parts[0].lower()] = parts[1]
+
+        self.assertEqual(cfg_map.get("usedns"), "no")
+        self.assertEqual(cfg_map.get("gssapiauthentication"), "no")
+        self.assertEqual(cfg_map.get("tcpkeepalive"), "yes")
+        self.assertEqual(cfg_map.get("ipqos"), "none")
+        self.assertGreaterEqual(int(cfg_map.get("clientaliveinterval", "0")), 10)
+        self.assertGreaterEqual(int(cfg_map.get("clientalivecountmax", "0")), 3)
+        self.assertGreaterEqual(int(cfg_map.get("maxsessions", "0")), 4)
+        self.assertNotIn("forcecommand", cfg_map)
+        self.assertNotIn("match", cfg_map)
+
+        shell_files = [
+            ROOT_DIR / "docker" / "shell" / "etc_profile",
+            ROOT_DIR / "docker" / "shell" / "etc_bash.bashrc",
+            ROOT_DIR / "docker" / "shell" / "auditor_profile",
+            ROOT_DIR / "docker" / "shell" / "auditor_bashrc",
+        ]
+        forbidden_tokens = ("ForceCommand", "PROMPT_COMMAND=''", "read ", "ssh ", "curl ", "wget ", "sleep ")
+        for sf in shell_files:
+            self.assertTrue(sf.is_file(), f"Falta {sf}")
+            subprocess.run(["bash", "-n", str(sf)], check=True, timeout=5)
+            body = sf.read_text(encoding="utf-8")
+            self.assertIn("PATH=", body)
+            self.assertIn("/usr/local/bin", body)
+            self.assertIn("unset TMOUT", body)
+            for tok in forbidden_tokens:
+                if tok == "PROMPT_COMMAND=''":
+                    continue
+                self.assertNotIn(tok, body, f"Token potencialmente bloqueante '{tok}' en {sf.name}")
+            if "bashrc" in sf.name:
+                self.assertIn("stty -ixon", body)
+                self.assertIn("PROMPT_COMMAND=''", body)
+
+        # Ejecutar carga real de perfiles en subshell bash no bloqueante
+        res = subprocess.run(
+            ["bash", "--noprofile", "--rcfile", str(ROOT_DIR / "docker" / "shell" / "auditor_bashrc"), "-ic", "echo SHELL_OK"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        )
+        self.assertIn("SHELL_OK", res.stdout)
+
+        dockerfile_body = (ROOT_DIR / "docker" / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("useradd -l ", dockerfile_body)
+        self.assertIn("COPY docker/shell/etc_profile /etc/profile", dockerfile_body)
+        self.assertIn("COPY docker/shell/etc_bash.bashrc /etc/bash.bashrc", dockerfile_body)
+        self.assertIn("COPY docker/shell/auditor_profile /home/auditor/.profile", dockerfile_body)
+        self.assertIn("COPY docker/shell/auditor_bashrc /home/auditor/.bashrc", dockerfile_body)
+        self.assertIn("99-lab-nofile.conf", dockerfile_body)
+
+    def test_10_entrypoint_shims_and_scenarios_no_tty_writes_or_blocking_constructs(self) -> None:
+        lab_body = (ROOT_DIR / "lab.sh").read_text(encoding="utf-8")
+        self.assertIn("--ulimit nofile=1024:4096", lab_body)
+
+        ep_body = (ROOT_DIR / "docker" / "entrypoint.sh").read_text(encoding="utf-8")
+        self.assertIn("ulimit -n 4096", ep_body)
+        self.assertIn("syslog_sim.py </dev/null >/dev/null", ep_body)
+        self.assertIn("sock.recvfrom(8192)", ep_body)
+        self.assertIn("time.sleep(0.05)", ep_body)
+        self.assertIn("apply_scenario.sh </dev/null", ep_body)
+        self.assertIn("post_boot_activity.sh\" </dev/null", ep_body)
+
+        # Ningún script del proyecto debe crear FIFOs, nodos de dispositivo ni escribir a TTYs de usuario
+        scan_roots = [ROOT_DIR / "docker", ROOT_DIR / "engine"]
+        dangerous_patterns = ("mkfifo", "mknod ", "/dev/pts/", "/dev/tty", "wall ", "ForceCommand")
+        for sroot in scan_roots:
+            for path in sroot.rglob("*"):
+                if not path.is_file():
+                    continue
+                if path.suffix in (".md", ".json", ".conf", ".rules") or "__pycache__" in path.parts:
+                    continue
+                content = path.read_text(encoding="utf-8", errors="replace")
+                for pat in dangerous_patterns:
+                    self.assertNotIn(pat, content, f"Patrón bloqueante/TTY '{pat}' hallado en {path}")
+
+        # Validar sintaxis y ejecución real de shims last/lastb/journalctl sin bloqueos
+        with tempfile.TemporaryDirectory() as tmp:
+            tpath = Path(tmp)
+            auth_log = tpath / "auth.log"
+            auth_log.write_text(
+                "Dec 15 09:00:01 srv-ops-01 sshd[101]: Failed password for invalid user admin from 192.168.56.77 port 41001 ssh2\n"
+                "Dec 15 09:00:02 srv-ops-01 sshd[102]: Failed password for backup from 192.168.56.77 port 41002 ssh2\n"
+                "Dec 15 09:05:00 srv-ops-01 sshd[103]: Accepted publickey for auditor from 127.0.0.1 port 41003 ssh2\n",
+                encoding="utf-8",
+            )
+            jdir = tpath / "journal-sim"
+            jdir.mkdir()
+            (jdir / "ssh.service.log").write_text(
+                "Dec 15 08:00:00 srv-ops-01 sshd[99]: Old message [P=6]\n"
+                "Dec 15 10:00:00 srv-ops-01 sshd[105]: Recent message [P=3]\n",
+                encoding="utf-8",
+            )
+
+            # Probar copia aislada de last / lastb / journalctl apuntando a logs temporales
+            for shim_name, expected_text in (
+                ("last", "auditor"),
+                ("lastb", "admin"),
+            ):
+                shim_src = (ROOT_DIR / "docker" / "shims" / shim_name).read_text(encoding="utf-8")
+                shim_tmp = tpath / shim_name
+                shim_tmp.write_text(
+                    shim_src.replace('AUTH_LOG="/var/log/auth.log"', f'AUTH_LOG="{auth_log}"'),
+                    encoding="utf-8",
+                )
+                res = subprocess.run(["bash", str(shim_tmp)], capture_output=True, text=True, check=True, timeout=5)
+                self.assertIn(expected_text, res.stdout)
+
+            j_src = (ROOT_DIR / "docker" / "shims" / "journalctl").read_text(encoding="utf-8")
+            j_tmp = tpath / "journalctl"
+            j_tmp.write_text(
+                j_src.replace('JOURNAL_DIR="/var/log/journal-sim"', f'JOURNAL_DIR="{jdir}"'),
+                encoding="utf-8",
+            )
+            now_year = time.strftime("%Y")
+            j_res = subprocess.run(
+                ["bash", str(j_tmp), f"--since={now_year}-12-15 09:00:00", "-p", "err"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=5,
+            )
+            self.assertIn("Recent message", j_res.stdout)
+            self.assertNotIn("Old message", j_res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

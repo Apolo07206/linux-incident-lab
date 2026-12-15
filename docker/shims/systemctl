@@ -326,9 +326,9 @@ cmd_control() {
             if [[ "$svc_type" == "oneshot" ]]; then
                 local rc=0
                 if [[ "$run_user" == "root" ]]; then
-                    timeout 30 bash -c "$exec_start" >> "${JOURNAL_DIR}/${unit}.log" 2>&1 || rc=$?
+                    timeout 30 bash -c "$exec_start" </dev/null >> "${JOURNAL_DIR}/${unit}.log" 2>&1 || rc=$?
                 else
-                    timeout 30 su -s /bin/sh "$run_user" -c "$exec_start" >> "${JOURNAL_DIR}/${unit}.log" 2>&1 || rc=$?
+                    timeout 30 su -s /bin/sh "$run_user" -c "$exec_start" </dev/null >> "${JOURNAL_DIR}/${unit}.log" 2>&1 || rc=$?
                 fi
                 if [[ $rc -ne 0 ]]; then
                     touch "${STATE_DIR}/${unit}.failed"

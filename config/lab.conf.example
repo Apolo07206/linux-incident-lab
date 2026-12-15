@@ -57,8 +57,10 @@ AI_LLAMACPP_MODEL="/opt/llm/models/qwen2.5-0.5b-instruct-q4_k_m.gguf"
 AI_BITNET_DIR="/opt/llm/BitNet"
 AI_BITNET_MODEL="/opt/llm/BitNet/models/BitNet-b1.58-2B-4T/ggml-model-i2_s.gguf"
 
-# --- Comportamiento de limpieza ---
-LAB_CLEAN_ON_EXIT="true"
+# --- Comportamiento al salir del menú ---
+# Por seguridad operativa, salir del menú NO detiene ni elimina el contenedor;
+# usa './lab.sh --stop' explícitamente cuando termines tu investigación.
+LAB_CLEAN_ON_EXIT="false"
 
 # --- Módulos de conocimiento activos (además del núcleo G5 siempre activo) ---
 # g1=kernel/modos/syscalls, g2=configuración del sistema, g3=filesystem/montajes,

@@ -180,12 +180,12 @@ cat ~/stock/asignacion_revision.txt
    - `lab.sh` detiene cualquier contenedor previo con `engine/cleanup.sh`.
    - `engine/scenario_generator.sh` elige una cadena correlacionada del catálogo cerrado (`engine/catalog/01..12`), parametriza funciones Bash fijas y genera `runtime/staging/apply_scenario.sh`, `runtime/staging/report_context.json` y el manifiesto privado del host `runtime/last_manifest.json`.
    - `ai/narrator.py` redacta `runtime/staging/asignacion_revision.txt` en español e inglés y **termina su ejecución** liberando toda la memoria.
-   - `lab.sh` crea el contenedor con `docker create` (sin pasar `LAB_AUDITOR_PASS` como variable de entorno ni argumento de proceso), genera un archivo temporal de credenciales con permisos `600`, copia los artefactos de arranque y autenticación mediante `docker cp`, elimina inmediatamente el temporal del host y ejecuta `docker start`. Si falla la copia o el arranque, limpia automáticamente tanto los temporales como el contenedor incompleto.
-   - Dentro del contenedor, `docker/entrypoint.sh` lee la contraseña desde `/run/lab-auth/auditor.pass`, la aplica silenciosamente con `chpasswd`, elimina el archivo al instante, instala `authorized_keys` si procede, aplica el escenario, **borra `/run/lab-init` y `/run/lab-auth`**, arranca `syslog_sim.py`, `cron` y finalmente `sshd`.
+   - `lab.sh` crea el contenedor con `docker create` (sin `--rm` y sin pasar `LAB_AUDITOR_PASS` como variable de entorno ni argumento de proceso), aplica como piso mínimo `768m` RAM / `1024m` swap / `256` PIDs, genera un archivo temporal de credenciales con permisos `600`, copia los artefactos de arranque y autenticación mediante `docker cp`, elimina inmediatamente el temporal del host y ejecuta `docker start`, esperando a que `sshd` y la telemetría inicial queden listos (`/run/lab-ready`).
+   - Dentro del contenedor, `docker/entrypoint.sh` lee la contraseña desde `/run/lab-auth/auditor.pass`, la aplica silenciosamente con `chpasswd`, elimina el archivo al instante, instala `authorized_keys` si procede, aplica el escenario, **borra `/run/lab-init` y `/run/lab-auth`**, arranca `syslog_sim.py`, `cron`, `sshd` y crea `/run/lab-ready`.
 6. **Conectarse mediante SSH:** Desde la estación de análisis ejecuta `ssh auditor@IP_DEL_HOST -p 2222` (el puerto y la IP exacta aparecen en pantalla).
 7. **Encontrar la asignación:** Abre `~/stock/asignacion_revision.txt`.
 8. **Comenzar la investigación:** Usa tus herramientas Linux habituales desde la sesión SSH y guarda tus conclusiones en `~/notas_investigacion/`.
-9. **Finalizar el laboratorio:** En el host elige `3. Salir.` en el menú (si `LAB_CLEAN_ON_EXIT="true"`, detiene y elimina el contenedor) o ejecuta:
+9. **Finalizar el laboratorio:** Al elegir `3. Salir.` en el menú, el contenedor **permanece encendido en segundo plano** para que puedas seguir investigando por SSH. Deténlo y elimínalo explícitamente cuando termines con:
    ```bash
    ./lab.sh --stop
    ```

@@ -55,7 +55,7 @@ g9_emit_real_account_lifecycle() {
     cat <<EOF
 # --- [G9-REAL-ACCT] Gestión real de cuenta '${acct}' (${variant}) ---
 if ! id "${acct}" >/dev/null 2>&1; then
-    useradd -m -d "/home/${acct}" -s /bin/bash "${acct}"
+    useradd -l -m -d "/home/${acct}" -s /bin/bash "${acct}"
 fi
 EOF
 
@@ -79,7 +79,7 @@ cp "/home/${acct}/.ssh/id_lab_ed25519.pub" "/home/${acct}/.ssh/authorized_keys"
 chown -R "${acct}:${acct}" "/home/${acct}/.ssh"
 chmod 700 "/home/${acct}/.ssh"
 chmod 600 "/home/${acct}/.ssh/authorized_keys" "/home/${acct}/.ssh/id_lab_ed25519"
-su -s /bin/bash "${acct}" -c "id >/dev/null; sudo -n /usr/bin/id >/dev/null 2>&1 || true" || true
+timeout 10 su -s /bin/bash "${acct}" -c "id >/dev/null; sudo -n /usr/bin/id >/dev/null 2>&1 || true" </dev/null >/dev/null 2>&1 || true
 EOF
     elif [[ "$variant" == "locked_unlock_shell" ]]; then
         cat <<EOF

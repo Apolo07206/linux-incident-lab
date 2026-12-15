@@ -24,6 +24,7 @@ ENGINE_LOG_DIR="/run/lab-engine"
 mkdir -p "$STATE_DIR" "$JOURNAL_DIR" "$ENGINE_LOG_DIR" /var/run/sshd /run/sshd /var/log
 chmod 700 "$ENGINE_LOG_DIR"
 rm -f /run/nologin /etc/nologin /run/lab-ready 2>/dev/null || true
+ulimit -n 4096 2>/dev/null || ulimit -n 1024 2>/dev/null || true
 
 # ------------------------------------------------------------------------------
 # 1. Claves SSH persistentes (evita alertas de fingerprint en la estación cliente)
@@ -96,6 +97,7 @@ import re
 import signal
 import socket
 import sys
+import time
 
 SOCK_PATH = "/dev/log"
 running = True
@@ -123,7 +125,7 @@ consecutive_errors = 0
 try:
     while running:
         try:
-            data, _ = sock.recvfrom(4096)
+            data, _ = sock.recvfrom(8192)
             consecutive_errors = 0
             msg = data.decode("utf-8", errors="replace").strip("\x00\r\n ")
             if not msg:
@@ -174,6 +176,8 @@ try:
                 f.write(line)
         except socket.timeout:
             continue
+        except InterruptedError:
+            continue
         except OSError as exc:
             if not running:
                 break
@@ -182,11 +186,13 @@ try:
             if consecutive_errors >= 20:
                 print("[syslog_sim] demasiados errores consecutivos; deteniendo colector.", file=sys.stderr, flush=True)
                 break
+            time.sleep(0.05)
         except Exception as exc:
             consecutive_errors += 1
             print(f"[syslog_sim] error procesando datagrama: {exc}", file=sys.stderr, flush=True)
             if consecutive_errors >= 20:
                 break
+            time.sleep(0.05)
 finally:
     try:
         sock.close()
@@ -200,7 +206,7 @@ finally:
 PYEOF
 chmod 750 /usr/local/sbin/syslog_sim.py
 
-python3 /usr/local/sbin/syslog_sim.py 2>"${ENGINE_LOG_DIR}/syslog_sim.err" &
+python3 /usr/local/sbin/syslog_sim.py </dev/null >/dev/null 2>"${ENGINE_LOG_DIR}/syslog_sim.err" &
 SYSLOG_PID=$!
 
 # Esperar a que /dev/log exista y comprobar que syslog_sim siga vivo
@@ -430,11 +436,11 @@ fi
 # ------------------------------------------------------------------------------
 if [[ -f /opt/lab-telemetry/run_pipeline.py ]]; then
     timeout 30 python3 /opt/lab-telemetry/run_pipeline.py pre-scenario --root / --telemetry-dir /var/lib/lab-telemetry \
-        >>"${ENGINE_LOG_DIR}/telemetry.log" 2>&1 || engine_log "WARN: pre-scenario telemetry devolvió error o timeout"
+        </dev/null >>"${ENGINE_LOG_DIR}/telemetry.log" 2>&1 || engine_log "WARN: pre-scenario telemetry devolvió error o timeout"
 fi
 
 if [[ -x /run/lab-init/apply_scenario.sh ]]; then
-    if ! timeout 45 /run/lab-init/apply_scenario.sh 2>"${ENGINE_LOG_DIR}/apply_scenario.err"; then
+    if ! timeout 45 /run/lab-init/apply_scenario.sh </dev/null 2>"${ENGINE_LOG_DIR}/apply_scenario.err"; then
         rc=$?
         engine_log "ERROR: apply_scenario.sh falló con código ${rc}"
         cat "${ENGINE_LOG_DIR}/apply_scenario.err" >&2 || true
@@ -461,9 +467,13 @@ chmod 600 "/home/${AUDITOR_USER}/.bash_history"
 # 7. Iniciar OpenSSH, ejecutar actividad post-boot real y recolectar telemetría
 # ------------------------------------------------------------------------------
 SSHD_PID=""
+WAIT_SLEEP_PID=""
 shutdown_lab() {
     engine_log "Señal de apagado recibida; deteniendo servicios internos..."
     rm -f /run/lab-ready 2>/dev/null || true
+    if [[ -n "$WAIT_SLEEP_PID" ]] && kill -0 "$WAIT_SLEEP_PID" 2>/dev/null; then
+        kill "$WAIT_SLEEP_PID" 2>/dev/null || true
+    fi
     if [[ -n "$SSHD_PID" ]] && kill -0 "$SSHD_PID" 2>/dev/null; then
         kill "$SSHD_PID" 2>/dev/null || true
         wait "$SSHD_PID" 2>/dev/null || true
@@ -518,13 +528,13 @@ if [[ "$SSHD_LISTENING" -ne 1 ]]; then
 fi
 
 if [[ -x "${ENGINE_LOG_DIR}/post_boot_activity.sh" ]]; then
-    timeout 25 bash "${ENGINE_LOG_DIR}/post_boot_activity.sh" >>"${ENGINE_LOG_DIR}/post_boot.log" 2>&1 || engine_log "WARN: post_boot_activity.sh devolvió error o timeout"
+    timeout 25 bash "${ENGINE_LOG_DIR}/post_boot_activity.sh" </dev/null >>"${ENGINE_LOG_DIR}/post_boot.log" 2>&1 || engine_log "WARN: post_boot_activity.sh devolvió error o timeout"
     rm -f "${ENGINE_LOG_DIR}/post_boot_activity.sh"
 fi
 
 if [[ -f /opt/lab-telemetry/run_pipeline.py ]]; then
     timeout 30 python3 /opt/lab-telemetry/run_pipeline.py post-scenario --root / --telemetry-dir /var/lib/lab-telemetry \
-        >>"${ENGINE_LOG_DIR}/telemetry.log" 2>&1 || engine_log "WARN: post-scenario telemetry devolvió error o timeout"
+        </dev/null >>"${ENGINE_LOG_DIR}/telemetry.log" 2>&1 || engine_log "WARN: post-scenario telemetry devolvió error o timeout"
     chmod 755 /var/lib/lab-telemetry 2>/dev/null || true
     chmod 644 /var/lib/lab-telemetry/*.json* 2>/dev/null || true
     [[ -d /var/lib/lab-telemetry/vault ]] && chmod 700 /var/lib/lab-telemetry/vault 2>/dev/null || true
@@ -533,6 +543,18 @@ fi
 touch /run/lab-ready && chmod 644 /run/lab-ready
 engine_log "Laboratorio listo para sesiones SSH (/run/lab-ready)."
 
-wait "$SSHD_PID" || true
+# Supervisar sshd y syslog_sim sin consumo de CPU, permitiendo recolectar hijos huérfanos
+while kill -0 "$SSHD_PID" 2>/dev/null; do
+    if [[ -n "${SYSLOG_PID:-}" ]] && ! kill -0 "$SYSLOG_PID" 2>/dev/null; then
+        engine_log "WARN: syslog_sim.py se detuvo; reiniciando colector /dev/log..."
+        python3 /usr/local/sbin/syslog_sim.py </dev/null >/dev/null 2>>"${ENGINE_LOG_DIR}/syslog_sim.err" &
+        SYSLOG_PID=$!
+    fi
+    sleep 5 &
+    WAIT_SLEEP_PID=$!
+    wait "$WAIT_SLEEP_PID" 2>/dev/null || true
+    WAIT_SLEEP_PID=""
+done
+wait "$SSHD_PID" 2>/dev/null || true
 
 

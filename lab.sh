@@ -34,7 +34,7 @@ LAB_MEM_SWAP_LIMIT="${LAB_MEM_SWAP_LIMIT:-1024m}"
 LAB_CPU_LIMIT="${LAB_CPU_LIMIT:-1.0}"
 LAB_PIDS_LIMIT="${LAB_PIDS_LIMIT:-256}"
 AI_ENGINE="${AI_ENGINE:-none}"
-LAB_CLEAN_ON_EXIT="${LAB_CLEAN_ON_EXIT:-true}"
+LAB_CLEAN_ON_EXIT="${LAB_CLEAN_ON_EXIT:-false}"
 # Módulos de conocimiento activos (además del núcleo G5 siempre activo)
 # g1=kernel/modos/syscalls, g2=configuración del sistema, g3=filesystem/montajes,
 # g6=paquetes/repositorios, g7=logs (extensiones), g8=arranque/recuperación
@@ -44,8 +44,29 @@ LAB_STORYLINE="${LAB_STORYLINE:-auto}"
 # para prácticas G3. Vacío por defecto (sin montaje de evidencia).
 LAB_EVIDENCE_HOST_DIR="${LAB_EVIDENCE_HOST_DIR:-}"
 
+MIN_RECOMMENDED_MEM_MB=768
+MIN_RECOMMENDED_SWAP_MB=1024
+MIN_RECOMMENDED_PIDS=256
+
 ACTIVE_TMP_STAGE=""
 PENDING_CONTAINER=""
+RESOURCE_FLOOR_WARNINGS=()
+
+parse_size_mb() {
+    local raw="${1,,}"
+    raw="${raw//[[:space:]]/}"
+    if [[ "$raw" =~ ^([0-9]+)g(b)?$ ]]; then
+        echo $(( ${BASH_REMATCH[1]} * 1024 ))
+    elif [[ "$raw" =~ ^([0-9]+)m(b)?$ ]]; then
+        echo "${BASH_REMATCH[1]}"
+    elif [[ "$raw" =~ ^([0-9]+)k(b)?$ ]]; then
+        echo $(( ${BASH_REMATCH[1]} / 1024 ))
+    elif [[ "$raw" =~ ^([0-9]+)$ ]]; then
+        echo $(( ${BASH_REMATCH[1]} / 1048576 ))
+    else
+        echo 0
+    fi
+}
 
 apply_runtime_vars() {
     CONTAINER_NAME="${LAB_CONTAINER_NAME:-linux-incident-lab}"
@@ -56,13 +77,46 @@ apply_runtime_vars() {
     AUDITOR_PASS="${LAB_AUDITOR_PASS:-}"
     AUTHORIZED_KEY_FILE="${LAB_AUTHORIZED_KEY_FILE:-}"
     SSH_KEY_ONLY="${LAB_SSH_KEY_ONLY:-false}"
-    MEM_LIMIT="${LAB_MEM_LIMIT:-768m}"
-    SWAP_LIMIT="${LAB_MEM_SWAP_LIMIT:-1024m}"
-    CPU_LIMIT="${LAB_CPU_LIMIT:-1.0}"
-    PIDS_LIMIT="${LAB_PIDS_LIMIT:-256}"
     ACTIVE_MODULES="${LAB_ACTIVE_MODULES:-g1,g2,g3,g6,g7,g8,g9,g10,g11,g12}"
     STORYLINE="${LAB_STORYLINE:-auto}"
     EVIDENCE_HOST_DIR="${LAB_EVIDENCE_HOST_DIR:-}"
+    CPU_LIMIT="${LAB_CPU_LIMIT:-1.0}"
+
+    local raw_mem="${LAB_MEM_LIMIT:-768m}"
+    local raw_swap="${LAB_MEM_SWAP_LIMIT:-1024m}"
+    local raw_pids="${LAB_PIDS_LIMIT:-256}"
+    RESOURCE_FLOOR_WARNINGS=()
+
+    local mem_mb swap_mb
+    mem_mb="$(parse_size_mb "$raw_mem")"
+    if [[ "$mem_mb" -lt "$MIN_RECOMMENDED_MEM_MB" ]]; then
+        MEM_LIMIT="${MIN_RECOMMENDED_MEM_MB}m"
+        mem_mb="$MIN_RECOMMENDED_MEM_MB"
+        RESOURCE_FLOOR_WARNINGS+=("LAB_MEM_LIMIT (${raw_mem}) es inferior al mínimo recomendado; aplicando piso ${MEM_LIMIT}.")
+    else
+        MEM_LIMIT="$raw_mem"
+    fi
+
+    swap_mb="$(parse_size_mb "$raw_swap")"
+    if [[ "$swap_mb" -lt "$MIN_RECOMMENDED_SWAP_MB" ]]; then
+        SWAP_LIMIT="${MIN_RECOMMENDED_SWAP_MB}m"
+        swap_mb="$MIN_RECOMMENDED_SWAP_MB"
+        RESOURCE_FLOOR_WARNINGS+=("LAB_MEM_SWAP_LIMIT (${raw_swap}) es inferior al mínimo recomendado; aplicando piso ${SWAP_LIMIT}.")
+    else
+        SWAP_LIMIT="$raw_swap"
+    fi
+
+    if [[ "$swap_mb" -lt "$mem_mb" ]]; then
+        SWAP_LIMIT="${mem_mb}m"
+        RESOURCE_FLOOR_WARNINGS+=("LAB_MEM_SWAP_LIMIT (${raw_swap}) no puede ser menor que LAB_MEM_LIMIT; ajustando swap a ${SWAP_LIMIT}.")
+    fi
+
+    if ! [[ "$raw_pids" =~ ^[0-9]+$ ]] || [[ "$raw_pids" -lt "$MIN_RECOMMENDED_PIDS" ]]; then
+        PIDS_LIMIT="$MIN_RECOMMENDED_PIDS"
+        RESOURCE_FLOOR_WARNINGS+=("LAB_PIDS_LIMIT (${raw_pids}) es inferior al mínimo recomendado; aplicando piso ${PIDS_LIMIT}.")
+    else
+        PIDS_LIMIT="$raw_pids"
+    fi
 }
 
 apply_runtime_vars
@@ -102,6 +156,12 @@ load_config() {
         return 1
     fi
     apply_runtime_vars
+    if [[ "$CONFIG_LOADED" -eq 1 && ${#RESOURCE_FLOOR_WARNINGS[@]} -gt 0 ]]; then
+        local w
+        for w in "${RESOURCE_FLOOR_WARNINGS[@]}"; do
+            echo "[i] Aviso: ${w}" >&2
+        done
+    fi
 }
 
 show_help() {
@@ -321,6 +381,7 @@ launch_scenario() {
         --memory-swap="$SWAP_LIMIT"
         --cpus="$CPU_LIMIT"
         --pids-limit="$PIDS_LIMIT"
+        --ulimit nofile=1024:4096
         --cap-drop=ALL
         --cap-add=CHOWN
         --cap-add=DAC_OVERRIDE
@@ -395,6 +456,10 @@ launch_scenario() {
         "${ACTIVE_TMP_STAGE}" 2>/dev/null || true
     ACTIVE_TMP_STAGE=""
 
+    # Una vez que el contenedor recibe docker start, NO se elimina automáticamente
+    # si falla o se detiene, para permitir inspeccionar docker ps -a y docker logs.
+    PENDING_CONTAINER=""
+
     echo "[*] Iniciando servidor del laboratorio..."
     if ! docker start "$CONTAINER_NAME" >/dev/null; then
         echo "[!] Error: no se pudo iniciar el contenedor '${CONTAINER_NAME}'." >&2
@@ -408,7 +473,7 @@ launch_scenario() {
     local i
     for i in $(seq 1 60); do
         if ! docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
-            echo "[!] El contenedor se detuvo durante el arranque. Últimos logs:" >&2
+            echo "[!] El contenedor se detuvo durante el arranque. Inspecciona 'docker ps -a' y 'docker logs ${CONTAINER_NAME}'. Últimos logs:" >&2
             docker logs "$CONTAINER_NAME" 2>/dev/null || true
             cleanup_launch_artifacts
             return 1
@@ -424,8 +489,6 @@ launch_scenario() {
         echo "[!] Aviso: el contenedor sigue activo, pero superó el tiempo de espera de /run/lab-ready." >&2
         echo "[i] Revisa 'docker logs ${CONTAINER_NAME}' si la sesión SSH tarda en responder." >&2
     fi
-
-    PENDING_CONTAINER=""
 
     echo ""
     echo "========================================================================"
@@ -465,7 +528,7 @@ show_lab_info() {
         echo " Configuración : No creada aún (usando valores predeterminados; copia config/lab.conf.example)"
     fi
     echo " Contenedor    : ${CONTAINER_NAME} (${IMAGE_NAME})"
-    echo " Límite RAM    : ${MEM_LIMIT} | CPU: ${CPU_LIMIT} | PIDs: ${PIDS_LIMIT}"
+    echo " Límite RAM    : ${MEM_LIMIT} | Swap: ${SWAP_LIMIT} | CPU: ${CPU_LIMIT} | PIDs: ${PIDS_LIMIT}"
     echo " Acceso SSH    : ssh ${AUDITOR_USER}@${bind_ip} -p ${SSH_PORT}"
     echo " Motor reporte : ${AI_ENGINE:-none}"
     echo ""
@@ -526,11 +589,8 @@ interactive_menu() {
                 show_lab_info
                 ;;
             3)
-                if [[ "${LAB_CLEAN_ON_EXIT:-true}" == "true" ]]; then
-                    bash "${BASE_DIR}/engine/cleanup.sh"
-                else
-                    echo "[i] Saliendo del menú. Si el contenedor sigue activo, deténlo con ./lab.sh --stop"
-                fi
+                echo "[i] Saliendo del menú. El laboratorio permanece activo en segundo plano."
+                echo "[i] Cuando termines tu investigación, deténlo con: ./lab.sh --stop"
                 exit 0
                 ;;
             *)

@@ -17,7 +17,7 @@ cat <<'REFOF' > /opt/servicios/inventario/REFERENCIA_G12_red_correlacion.md
 # Referencia de investigación: Red y Correlación de Incidentes (G12)
 
 ## Herramientas disponibles en el contenedor
-- `ss -tulnap` / `lsof -i`: sockets TCP/UDP locales en escucha o establecidos.
+- `ss -tulnap` / `lsof -i -n -P`: sockets TCP/UDP locales en escucha o establecidos (sin resolución DNS bloqueante).
 - `/proc/net/tcp` y `/proc/net/udp`: estado de sockets del kernel por inodo y UID.
 - `ip addr`, `ip route`: interfaces de red aisladas del contenedor.
 - `tcpdump` / `nft`: disponibles si las capacidades reales (`CAP_NET_RAW` /

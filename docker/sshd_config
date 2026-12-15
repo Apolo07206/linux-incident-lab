@@ -49,8 +49,9 @@ PrintMotd yes
 PrintLastLog no
 Banner none
 TCPKeepAlive yes
-ClientAliveInterval 30
-ClientAliveCountMax 6
+ClientAliveInterval 15
+ClientAliveCountMax 8
+IPQoS none
 
 # Subsistema SFTP estándar (útil si el analista copia reportes propios)
 Subsystem sftp /usr/lib/openssh/sftp-server

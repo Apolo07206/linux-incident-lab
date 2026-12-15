@@ -205,29 +205,52 @@ strip_pri() {
 # los archivos de texto disponibles, p. ej. _COMM=sudo).
 filter_comm() {
     [[ -z "$COMM_FILTER" ]] && { cat; return; }
-    grep -iE "${COMM_FILTER}" || true
+    grep -iE -- "${COMM_FILTER}" || true
 }
 
-# Filtro por marcas temporales usando --since / --until.
+# Filtro por marcas temporales usando --since / --until en un único proceso.
 # Las líneas de bitácora del entorno tienen prefijo "Mes Dia HH:MM:SS".
 filter_since_until() {
-    local since_epoch=0 until_epoch=0 now_year line ts epoch
+    local since_epoch=0 until_epoch=0
     [[ -n "$SINCE" ]] && since_epoch="$(date -d "$SINCE" +%s 2>/dev/null || echo 0)"
     [[ -n "$UNTIL" ]] && until_epoch="$(date -d "$UNTIL" +%s 2>/dev/null || echo 0)"
     [[ $since_epoch -eq 0 && $until_epoch -eq 0 ]] && { cat; return; }
-    now_year="$(date +%Y)"
-    while IFS= read -r line; do
-        [[ -z "$line" ]] && { printf '%s\n' "$line"; continue; }
-        ts="$(printf '%s\n' "$line" | awk '{print $1, $2, $3}')"
-        epoch="$(date -d "$ts $now_year" +%s 2>/dev/null || echo 0)"
-        if [[ $epoch -eq 0 ]]; then
-            printf '%s\n' "$line"
-            continue
-        fi
-        [[ $since_epoch -ne 0 && $epoch -lt $since_epoch ]] && continue
-        [[ $until_epoch -ne 0 && $epoch -gt $until_epoch ]] && continue
-        printf '%s\n' "$line"
-    done
+    python3 -c '
+import datetime, re, sys
+
+since_ep = int(sys.argv[1])
+until_ep = int(sys.argv[2])
+year = datetime.datetime.now().year
+month_map = {
+    "Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6,
+    "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12,
+}
+ts_re = re.compile(r"^([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\b")
+
+for raw in sys.stdin:
+    line = raw.rstrip("\n")
+    m = ts_re.match(line)
+    if not m:
+        print(line)
+        continue
+    mon = month_map.get(m.group(1))
+    if not mon:
+        print(line)
+        continue
+    try:
+        dt = datetime.datetime(
+            year, mon, int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5))
+        )
+        ep = int(dt.timestamp())
+    except ValueError:
+        print(line)
+        continue
+    if since_ep and ep < since_ep:
+        continue
+    if until_ep and ep > until_ep:
+        continue
+    print(line)
+' "$since_epoch" "$until_epoch"
 }
 
 BOOT_LOG_CURRENT="${JOURNAL_DIR}/boot.log"
