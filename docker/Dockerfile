@@ -44,12 +44,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# Preparar directorios base de OpenSSH, evitar fallo de pam_loginuid.so en
-# contenedores sin privilegios y desactivar pam_motd/update-motd para evitar
-# mensajes genéricos de Debian o duplicación del MOTD al iniciar sesión SSH.
+# Preparar directorios base de OpenSSH, evitar fallo de pam_loginuid.so/pam_limits.so
+# en contenedores sin privilegios y desactivar pam_motd/update-motd para evitar
+# mensajes genéricos de sistema o duplicación del MOTD al iniciar sesión SSH.
 RUN mkdir -p /var/run/sshd /etc/ssh/host_keys_persist /usr/local/share/linux-incident-lab \
-    && sed -i 's@session\s*required\s*pam_loginuid.so@session optional pam_loginuid.so@g' /etc/pam.d/sshd \
-    && sed -i 's@session\s*required\s*pam_loginuid.so@session optional pam_loginuid.so@g' /etc/pam.d/cron \
+    && for pam_f in /etc/pam.d/sshd /etc/pam.d/cron /etc/pam.d/su /etc/pam.d/su-l /etc/pam.d/sudo /etc/pam.d/common-session /etc/pam.d/common-session-noninteractive; do \
+         if [ -f "$pam_f" ]; then \
+           sed -Ei 's@^([[:space:]]*session[[:space:]]+)required([[:space:]]+.*(pam_loginuid|pam_limits)\.so)@\1optional\2@g' "$pam_f"; \
+         fi; \
+       done \
     && sed -Ei 's@^([[:space:]]*-?session[[:space:]].*(pam_motd|pam_lastlog|pam_mail)\.so.*)@# \1@g' /etc/pam.d/sshd \
     && rm -rf /etc/update-motd.d/* /run/motd.dynamic /etc/legal /etc/issue /etc/issue.net
 
@@ -73,7 +76,7 @@ RUN mkdir -p \
     /var/backups/diarios \
     && chmod 755 /opt/servicios /srv/compartido /var/backups/diarios
 
-# Instalar únicamente el arte ASCII/Braille en /etc/motd (sin texto extra ni mensajes Debian/Ubuntu)
+# Instalar únicamente el arte ASCII/Braille en /etc/motd (sin texto extra ni avisos genéricos)
 COPY public/assets/aistudio/ascii-art-1797202837998_c8159d68.txt /usr/local/share/linux-incident-lab/banner.txt
 RUN chmod 644 /usr/local/share/linux-incident-lab/banner.txt \
     && { cat /usr/local/share/linux-incident-lab/banner.txt; printf '\n'; } > /etc/motd \

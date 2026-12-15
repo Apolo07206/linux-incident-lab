@@ -3,7 +3,7 @@
 linux-incident-lab - Orquestador de redacción del reporte (ai/narrator.py)
 
 Reglas de seguridad y rendimiento:
-- Se ejecuta únicamente en el host Lubuntu durante la preparación del escenario.
+- Se ejecuta únicamente en el host Linux durante la preparación del escenario.
 - Finaliza y libera toda la memoria antes de abrir acceso SSH.
 - Nunca devuelve comandos ejecutables ni rutas de archivo reales.
 - Si el motor de IA no está disponible, supera límites o falla validación,

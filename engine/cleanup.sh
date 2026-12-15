@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# linux-incident-lab - Script de limpieza segura (Host Lubuntu)
+# linux-incident-lab - Script de limpieza segura (Host Linux)
 # ==============================================================================
 # Detiene y elimina el contenedor activo y limpia archivos temporales de staging
 # sin utilizar 'rm -rf' destructivo y preservando runtime/ssh_keys/ para evitar
-# alertas de clave SSH en la máquina Acer.
+# alertas de clave SSH en la estación cliente.
 # ==============================================================================
 
 set -euo pipefail

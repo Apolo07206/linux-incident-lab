@@ -48,7 +48,7 @@ cat <<'REFOF' > /opt/servicios/inventario/REFERENCIA_G8_arranque.md
 - Arranques previos: `journalctl -b -1` muestra el registro simulado del
   arranque anterior (coherente en marcas de tiempo con el arranque actual).
 - Flujo de arranque real (firmware -> bootloader -> kernel -> init/systemd):
-  ocurre en el HOST Lubuntu. El contenedor no tiene /boot, GRUB ni initrd
+  ocurre en el HOST Linux. El contenedor no tiene /boot, GRUB ni initrd
   propios; el kernel que comparte es el del host. Para inspeccionar el flujo
   real use el host (guía host/guia_arranque_host.md de este módulo) y consulte
   el estado de arranque del contenedor con los shims de solo lectura.

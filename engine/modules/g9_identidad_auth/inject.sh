@@ -111,11 +111,11 @@ cat <<'POSTSSH' >> /run/lab-init/post_boot_activity.sh
 # Autenticación real contra sshd en loopback (127.0.0.1:22)
 if command -v ssh >/dev/null 2>&1; then
     for bad_user in deploy_ext admin_ops sysmaint; do
-        ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=2 -p 22 "\${bad_user}@127.0.0.1" "id" >/dev/null 2>&1 || true
+        timeout 6 ssh -o BatchMode=yes -o ConnectionAttempts=1 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=2 -p 22 "\${bad_user}@127.0.0.1" "id" >/dev/null 2>&1 || true
     done
     # Intento fallido de clave pública para usuario real auditor
     ssh-keygen -t ed25519 -f /run/lab-engine/untrusted_probe_key -N "" -q
-    ssh -i /run/lab-engine/untrusted_probe_key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=2 -p 22 auditor@127.0.0.1 "id" >/dev/null 2>&1 || true
+    timeout 6 ssh -i /run/lab-engine/untrusted_probe_key -o BatchMode=yes -o ConnectionAttempts=1 -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=2 -p 22 auditor@127.0.0.1 "id" >/dev/null 2>&1 || true
     rm -f /run/lab-engine/untrusted_probe_key /run/lab-engine/untrusted_probe_key.pub
 
     if [[ "${mode}" == "auth_burst_and_key_login" ]]; then
@@ -126,7 +126,7 @@ if command -v ssh >/dev/null 2>&1; then
         chown -R auditor:auditor /home/auditor/.ssh
         chmod 700 /home/auditor/.ssh
         chmod 600 /home/auditor/.ssh/authorized_keys
-        ssh -i /run/lab-engine/lab_session_key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 -p 22 auditor@127.0.0.1 "id && uname -n" >/dev/null 2>&1 || true
+        timeout 6 ssh -i /run/lab-engine/lab_session_key -o BatchMode=yes -o ConnectionAttempts=1 -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 -p 22 auditor@127.0.0.1 "id && uname -n" >/dev/null 2>&1 || true
         # Retirar clave efímera de prueba tras registrar sesión real (si no es escenario de persistencia de clave)
         grep -v "lab-audit-session@srv-ops-01" /home/auditor/.ssh/authorized_keys > /home/auditor/.ssh/authorized_keys.tmp 2>/dev/null || true
         mv /home/auditor/.ssh/authorized_keys.tmp /home/auditor/.ssh/authorized_keys 2>/dev/null || true

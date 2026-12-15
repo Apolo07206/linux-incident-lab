@@ -27,7 +27,7 @@ cat <<'REFOF' > /opt/servicios/inventario/REFERENCIA_G1_proc_syscalls.md
 
 ## Puntos que debe verificar el analista
 - `uname -r` y `/proc/version`: versión y compilador del kernel. En este
-  entorno el kernel es el del host Lubuntu (el contenedor no posee kernel
+  entorno el kernel es el del host Linux (el contenedor no posee kernel
   propio), por lo que esa versión NO identifica el kernel del host aislado.
 - `/proc/<PID>/cmdline`, `status`, `syscall`, `fd`, `exe`: estado real de un
   proceso en ejecución; `syscall` muestra el último syscall en curso (solo

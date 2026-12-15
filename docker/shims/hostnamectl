@@ -29,6 +29,6 @@ Static hostname: ${static_hostname}
               (#${KERNEL_VERSION})
     Architecture: ${MACHINE}
       Virtualización: contenedor Linux
-  Nota de laboratorio: el kernel mostrado es el del host Lubuntu; el contenedor
+  Nota de laboratorio: el kernel mostrado es el del host Linux; el contenedor
   no posee kernel propio, ni /boot, ni gestor de arranque propio (ver módulo G8).
 EOF

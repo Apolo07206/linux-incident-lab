@@ -22,8 +22,9 @@ LogLevel INFO
 PermitRootLogin no
 AllowUsers auditor
 MaxAuthTries 4
-MaxSessions 5
-LoginGraceTime 30
+MaxSessions 10
+MaxStartups 10:30:60
+LoginGraceTime 60
 
 # Métodos de autenticación
 PubkeyAuthentication yes
@@ -31,6 +32,7 @@ AuthorizedKeysFile .ssh/authorized_keys
 PasswordAuthentication yes
 PermitEmptyPasswords no
 KbdInteractiveAuthentication no
+GSSAPIAuthentication no
 
 # Reducir superficie de abuso y evitar pivotes de red innecesarios
 X11Forwarding no
@@ -40,14 +42,15 @@ PermitTunnel no
 GatewayPorts no
 PermitUserEnvironment no
 
-# Integración PAM y experiencia de entrada limpia
+# Integración PAM, experiencia de entrada limpia y estabilidad de sesión
+UseDNS no
 UsePAM yes
 PrintMotd yes
 PrintLastLog no
 Banner none
 TCPKeepAlive yes
-ClientAliveInterval 300
-ClientAliveCountMax 2
+ClientAliveInterval 30
+ClientAliveCountMax 6
 
 # Subsistema SFTP estándar (útil si el analista copia reportes propios)
 Subsystem sftp /usr/lib/openssh/sftp-server

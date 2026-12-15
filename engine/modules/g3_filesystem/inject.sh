@@ -30,7 +30,7 @@ cat <<'REFOF' > /opt/servicios/inventario/REFERENCIA_G3_filesystem.md
   procesos que escriben en almacenamiento volátil.
 - `lsblk -f`: en el contenedor los dispositivos de bloque del host NO se
   exponen (sin privilegios), por lo que la salida será mínima. El análisis real
-  de discos debe hacerse en el host Lubuntu.
+  de discos debe hacerse en el host Linux.
 - `findmnt`: lista los montajes activos del entorno.
 - Evidencia de laboratorio: `engine/modules/g3_filesystem/host/mount_evidence_image.sh`
   monta en el HOST una imagen de evidencia con opciones de solo lectura

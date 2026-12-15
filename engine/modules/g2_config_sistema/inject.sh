@@ -27,7 +27,7 @@ cat <<'REFOF' > /opt/servicios/inventario/REFERENCIA_G2_configuracion.md
 - `/etc/os-release` y `/etc/hostname`: distribución, versión y nombre del nodo.
 - `hostnamectl` y `timedatectl`: en este entorno son SIMULACIONES de solo lectura
   (no hay systemd como PID 1). Muestran el kernel compartido con el host.
-- Sincronización horaria: el contenedor comparte el reloj del host Lubuntu y no
+- Sincronización horaria: el contenedor comparte el reloj del host Linux y no
   tiene servicio NTP propio. Esto impacta la correlación de logs: si dos
   máquinas usan husos distintos, los eventos correlacionados deben normalizarse
   a UTC; también influye el desajuste de reloj entre nodos.

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# MÓDULO G3 (HOST Lubuntu) - Monta imagen de evidencia de SOLO LECTURA
+# MÓDULO G3 (HOST Linux) - Monta imagen de evidencia de SOLO LECTURA
 # ==============================================================================
-# Ejecutar en el HOST Lubuntu como root/operador. Monta una imagen de evidencia
+# Ejecutar en el HOST Linux como root/operador. Monta una imagen de evidencia
 # en un directorio del host con opciones de seguridad:
 #   ro,loop,noexec,nodev,nosuid
 # Después, configura LAB_EVIDENCE_HOST_DIR en config/lab.conf para que lab.sh

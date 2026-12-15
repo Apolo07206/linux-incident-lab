@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SETUP AND RUN - linux-incident-lab (Lubuntu / Ubuntu)
+# SETUP AND RUN - linux-incident-lab (Linux Host)
 # ==============================================================================
-# Prepara el host Lubuntu para el laboratorio de investigación Blue Team:
-#   1) Detecta el sistema operativo y las herramientas necesarias.
-#   2) Instala los paquetes que falten (docker.io, docker-compose-plugin,
-#      openssh-client, python3, iproute2, netcat-openbsd) con apt.
-#   3) Habilita e inicia el servicio docker.
-#   4) Agrega al usuario actual al grupo docker si aún no pertenece.
+# Prepara cualquier host Linux con Docker para el laboratorio Blue Team:
+#   1) Detecta el sistema Linux, gestor de paquetes y herramientas presentes.
+#   2) Verifica/instala dependencias faltantes (docker, openssh-client, python3,
+#      iproute2, netcat) usando el gestor de la distribución (apt, dnf, yum,
+#      pacman, zypper o apk) cuando es necesario.
+#   3) Habilita e inicia el servicio docker (systemd / OpenRC / SysV).
+#   4) Agrega al usuario actual al grupo docker si existe y aún no pertenece.
 #   5) Valida los requisitos previos del proyecto (permisos, configuración local).
 #   6) Ejecuta el proyecto (./lab.sh) para iniciar el menú del laboratorio.
 #
@@ -55,16 +56,29 @@ ok()   { echo "[+] $1"; }
 warn() { echo "[i] $1"; }
 err()  { echo "[!] $1" >&2; }
 
+sudo_cmd() {
+    if [[ $EUID -eq 0 ]]; then
+        "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo "$@"
+    else
+        err "Se requieren permisos root o 'sudo' para ejecutar: $*"
+        return 1
+    fi
+}
+
 show_help() {
     cat <<'EOF'
 Uso: ./setup_and_run.sh [--help]
 
 Qué hace este script, paso a paso:
-  1. Detecta el SO y comprueba que exista apt-get (instalador de paquetes Debian/Ubuntu).
-  2. Detecta qué paquetes faltan de: docker.io, docker-compose-plugin, openssh-client,
-     python3, iproute2, netcat-openbsd. Solo instala los que falten (sudo apt-get).
-  3. Habilita e inicia el servicio docker (systemctl enable --now docker).
-  4. Si el usuario actual no pertenece al grupo docker, lo agrega (usermod -aG docker).
+  1. Detecta el host Linux y el gestor de paquetes disponible (apt-get, dnf,
+     yum, pacman, zypper o apk). Si Docker y las herramientas ya están
+     instaladas, funciona incluso sin gestor de paquetes soportado.
+  2. Comprueba comandos requeridos (docker, ssh, python3, ip, nc) e instala
+     únicamente lo que falte cuando la distribución usa un gestor soportado.
+  3. Habilita e inicia el demonio docker (systemd, OpenRC o SysVinit).
+  4. Si existe el grupo 'docker' y el usuario actual no pertenece, lo agrega.
   5. Valida requisitos previos: docker responde, existe config/lab.conf (si no,
      copia la plantilla segura) y los scripts tienen permiso de ejecución.
   6. Ejecuta ./lab.sh (menú interactivo del laboratorio).
@@ -110,104 +124,194 @@ show_ascii_banner() {
 show_ascii_banner
 
 # ------------------------------------------------------------------------------
-# Paso 1: Detectar sistema operativo y herramientas base
+# Paso 1: Detectar sistema Linux y gestor de paquetes
 # ------------------------------------------------------------------------------
-log "Paso 1/6: Detectando sistema operativo y herramientas base..."
+log "Paso 1/6: Detectando entorno Linux y herramientas base..."
 
-if [[ ! -r /etc/os-release ]]; then
-    err "No se pudo leer /etc/os-release. Este script espera Ubuntu/Lubuntu con apt."
+if [[ "$(uname -s)" != "Linux" ]]; then
+    err "Este laboratorio requiere un host Linux con Docker."
     exit 1
 fi
-# shellcheck source=/dev/null
-source /etc/os-release
-OS_ID="${ID:-desconocido}"
-OS_PRETTY="${PRETTY_NAME:-desconocido}"
+
+OS_ID="linux"
+OS_PRETTY="$(uname -sr)"
+if [[ -r /etc/os-release ]]; then
+    # shellcheck source=/dev/null
+    source /etc/os-release
+    OS_ID="${ID:-linux}"
+    OS_PRETTY="${PRETTY_NAME:-$OS_PRETTY}"
+fi
 warn "Sistema detectado: ${OS_PRETTY} (ID=${OS_ID})."
-if [[ "$OS_ID" != "ubuntu" && "$OS_ID" != "debian" ]]; then
-    warn "Este script está pensado para Ubuntu/Lubuntu/Debian. Continuar bajo tu responsabilidad."
-fi
 
-if ! command -v apt-get >/dev/null 2>&1; then
-    err "No se encontró apt-get. Este script necesita un sistema con apt (Ubuntu/Lubuntu)."
-    exit 1
+PKG_MGR="none"
+if command -v apt-get >/dev/null 2>&1; then
+    PKG_MGR="apt"
+elif command -v dnf >/dev/null 2>&1; then
+    PKG_MGR="dnf"
+elif command -v yum >/dev/null 2>&1; then
+    PKG_MGR="yum"
+elif command -v pacman >/dev/null 2>&1; then
+    PKG_MGR="pacman"
+elif command -v zypper >/dev/null 2>&1; then
+    PKG_MGR="zypper"
+elif command -v apk >/dev/null 2>&1; then
+    PKG_MGR="apk"
 fi
-if [[ $EUID -ne 0 ]] && ! command -v sudo >/dev/null 2>&1; then
-    err "Se requieren permisos sudo (o ejecutar como root) para instalar paquetes."
-    exit 1
-fi
-ok "Herramientas base disponibles."
+ok "Gestor de paquetes detectado: ${PKG_MGR}"
 
 # ------------------------------------------------------------------------------
-# Paso 2: Instalar paquetes que falten
+# Paso 2: Comprobar herramientas requeridas e instalar faltantes si aplica
 # ------------------------------------------------------------------------------
-log "Paso 2/6: Comprobando paquetes requeridos..."
+log "Paso 2/6: Comprobando herramientas requeridas..."
 
-REQUIRED_PKGS=(docker.io docker-compose-plugin openssh-client python3 iproute2 netcat-openbsd)
-MISSING_PKGS=()
-for pkg in "${REQUIRED_PKGS[@]}"; do
-    if dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed"; then
-        ok "Paquete presente: ${pkg}"
-    else
-        warn "Paquete ausente: ${pkg}"
-        MISSING_PKGS+=("$pkg")
-    fi
-done
+MISSING_CMDS=()
+command -v docker >/dev/null 2>&1 || MISSING_CMDS+=(docker)
+command -v ssh >/dev/null 2>&1 || MISSING_CMDS+=(ssh)
+command -v python3 >/dev/null 2>&1 || MISSING_CMDS+=(python3)
+command -v ip >/dev/null 2>&1 || MISSING_CMDS+=(ip)
+if ! command -v nc >/dev/null 2>&1 && ! command -v ncat >/dev/null 2>&1; then
+    MISSING_CMDS+=(nc)
+fi
 
-if [[ ${#MISSING_PKGS[@]} -gt 0 ]]; then
-    log "Instalando paquetes ausentes: ${MISSING_PKGS[*]}"
-    sudo_cmd() { if [[ $EUID -eq 0 ]]; then "$@"; else sudo "$@"; fi; }
-    sudo_cmd apt-get update || warn "apt-get update devolvió un error (puede ser falta de red). Se intentará la instalación igualmente."
-    for pkg in "${MISSING_PKGS[@]}"; do
-        if sudo_cmd apt-get install -y "$pkg"; then
-            ok "Instalado: ${pkg}"
-        else
-            if [[ "$pkg" == "docker.io" ]]; then
-                err "No se pudo instalar ${pkg} (esencial). No se continuará sin docker."
-                exit 1
-            fi
-            warn "No se pudo instalar ${pkg}. El laboratorio puede funcionar sin él (ver nota en el resumen)."
-        fi
-    done
+if [[ ${#MISSING_CMDS[@]} -eq 0 ]]; then
+    ok "Todas las herramientas necesarias ya están disponibles (docker, ssh, python3, ip, nc)."
 else
-    ok "Todos los paquetes requeridos ya están instalados."
+    warn "Herramientas ausentes: ${MISSING_CMDS[*]}"
+    if [[ "$PKG_MGR" == "none" ]]; then
+        if printf '%s\n' "${MISSING_CMDS[@]}" | grep -qxE 'docker|python3'; then
+            err "Faltan herramientas esenciales (${MISSING_CMDS[*]}) y no se detectó un gestor soportado."
+            err "Instala Docker, Python 3, OpenSSH client e iproute2 con el gestor de tu distro y reintenta."
+            exit 1
+        fi
+        warn "Sin gestor de paquetes soportado; continuando con las herramientas opcionales ausentes."
+    else
+        PKGS_TO_INSTALL=()
+        for cmd_need in "${MISSING_CMDS[@]}"; do
+            case "${PKG_MGR}:${cmd_need}" in
+                apt:docker)     PKGS_TO_INSTALL+=(docker.io) ;;
+                apt:ssh)        PKGS_TO_INSTALL+=(openssh-client) ;;
+                apt:python3)    PKGS_TO_INSTALL+=(python3) ;;
+                apt:ip)         PKGS_TO_INSTALL+=(iproute2) ;;
+                apt:nc)         PKGS_TO_INSTALL+=(netcat-openbsd) ;;
+                dnf:docker|yum:docker)   PKGS_TO_INSTALL+=(docker) ;;
+                dnf:ssh|yum:ssh)         PKGS_TO_INSTALL+=(openssh-clients) ;;
+                dnf:python3|yum:python3) PKGS_TO_INSTALL+=(python3) ;;
+                dnf:ip|yum:ip)           PKGS_TO_INSTALL+=(iproute) ;;
+                dnf:nc|yum:nc)           PKGS_TO_INSTALL+=(nmap-ncat) ;;
+                pacman:docker)  PKGS_TO_INSTALL+=(docker) ;;
+                pacman:ssh)     PKGS_TO_INSTALL+=(openssh) ;;
+                pacman:python3) PKGS_TO_INSTALL+=(python) ;;
+                pacman:ip)      PKGS_TO_INSTALL+=(iproute2) ;;
+                pacman:nc)      PKGS_TO_INSTALL+=(openbsd-netcat) ;;
+                zypper:docker)  PKGS_TO_INSTALL+=(docker) ;;
+                zypper:ssh)     PKGS_TO_INSTALL+=(openssh) ;;
+                zypper:python3) PKGS_TO_INSTALL+=(python3) ;;
+                zypper:ip)      PKGS_TO_INSTALL+=(iproute2) ;;
+                zypper:nc)      PKGS_TO_INSTALL+=(netcat-openbsd) ;;
+                apk:docker)     PKGS_TO_INSTALL+=(docker) ;;
+                apk:ssh)        PKGS_TO_INSTALL+=(openssh-client) ;;
+                apk:python3)    PKGS_TO_INSTALL+=(python3) ;;
+                apk:ip)         PKGS_TO_INSTALL+=(iproute2) ;;
+                apk:nc)         PKGS_TO_INSTALL+=(netcat-openbsd) ;;
+            esac
+        done
+
+        if [[ ${#PKGS_TO_INSTALL[@]} -gt 0 ]]; then
+            log "Instalando paquetes faltantes (${PKG_MGR}): ${PKGS_TO_INSTALL[*]}"
+            case "$PKG_MGR" in
+                apt)
+                    sudo_cmd apt-get update || warn "apt-get update devolvió un error (puede ser falta de red). Se intentará la instalación igualmente."
+                    for pkg in "${PKGS_TO_INSTALL[@]}"; do
+                        if sudo_cmd apt-get install -y "$pkg"; then
+                            ok "Instalado: ${pkg}"
+                        elif [[ "$pkg" == "docker.io" ]]; then
+                            err "No se pudo instalar ${pkg} (esencial)."
+                            exit 1
+                        else
+                            warn "No se pudo instalar ${pkg}; continuando."
+                        fi
+                    done
+                    ;;
+                dnf)
+                    sudo_cmd dnf install -y "${PKGS_TO_INSTALL[@]}" || {
+                        if ! command -v docker >/dev/null 2>&1; then exit 1; fi
+                        warn "Algún paquete opcional no pudo instalarse."
+                    }
+                    ;;
+                yum)
+                    sudo_cmd yum install -y "${PKGS_TO_INSTALL[@]}" || {
+                        if ! command -v docker >/dev/null 2>&1; then exit 1; fi
+                        warn "Algún paquete opcional no pudo instalarse."
+                    }
+                    ;;
+                pacman)
+                    sudo_cmd pacman -Sy --noconfirm --needed "${PKGS_TO_INSTALL[@]}" || {
+                        if ! command -v docker >/dev/null 2>&1; then exit 1; fi
+                        warn "Algún paquete opcional no pudo instalarse."
+                    }
+                    ;;
+                zypper)
+                    sudo_cmd zypper --non-interactive install "${PKGS_TO_INSTALL[@]}" || {
+                        if ! command -v docker >/dev/null 2>&1; then exit 1; fi
+                        warn "Algún paquete opcional no pudo instalarse."
+                    }
+                    ;;
+                apk)
+                    sudo_cmd apk add --no-cache "${PKGS_TO_INSTALL[@]}" || {
+                        if ! command -v docker >/dev/null 2>&1; then exit 1; fi
+                        warn "Algún paquete opcional no pudo instalarse."
+                    }
+                    ;;
+            esac
+        fi
+    fi
 fi
 
 # ------------------------------------------------------------------------------
 # Paso 3: Habilitar e iniciar docker
 # ------------------------------------------------------------------------------
-log "Paso 3/6: Habilitando e iniciando el servicio docker..."
+log "Paso 3/6: Verificando/iniciando el servicio docker..."
 
-if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files docker.service >/dev/null 2>&1; then
+if docker info >/dev/null 2>&1; then
+    ok "El demonio de Docker ya está activo y responde."
+elif command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files docker.service >/dev/null 2>&1; then
     if systemctl is-active --quiet docker 2>/dev/null; then
-        ok "Servicio docker ya está activo; se omite la habilitación (sin sudo)."
+        ok "Servicio docker activo."
+    elif sudo_cmd systemctl enable --now docker; then
+        ok "Servicio docker habilitado e iniciado."
     else
-        sudo_cmd() { if [[ $EUID -eq 0 ]]; then "$@"; else sudo "$@"; fi; }
-        if sudo_cmd systemctl enable --now docker; then
-            ok "Servicio docker habilitado e iniciado."
-        else
-            err "No se pudo habilitar/iniciar docker. Revisa: sudo systemctl status docker"
-            exit 1
-        fi
+        err "No se pudo habilitar/iniciar docker. Revisa: sudo systemctl status docker"
+        exit 1
     fi
+elif command -v rc-service >/dev/null 2>&1; then
+    sudo_cmd rc-service docker start || warn "No se pudo iniciar docker con rc-service."
+elif command -v service >/dev/null 2>&1; then
+    sudo_cmd service docker start || warn "No se pudo iniciar docker con service."
 else
-    warn "systemctl no disponible; no se pudo habilitar docker automáticamente."
-    warn "Si docker no está corriendo, inicia manualmente: sudo dockerd (o reinstala docker.io)."
+    warn "No se detectó systemd/OpenRC/SysV para iniciar docker automáticamente."
+    warn "Si el demonio no responde, inícialo manualmente según tu distribución."
 fi
 
 # ------------------------------------------------------------------------------
-# Paso 4: Agregar usuario al grupo docker si no pertenece
+# Paso 4: Agregar usuario al grupo docker si existe y no pertenece
 # ------------------------------------------------------------------------------
 log "Paso 4/6: Comprobando pertenencia al grupo docker..."
 
 CURRENT_USER="${USER:-$(id -un)}"
 ADDED_TO_DOCKER_GROUP=0
 
-if id -nG "$CURRENT_USER" 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
+if [[ $EUID -eq 0 ]]; then
+    ok "Ejecutando como root; acceso directo a Docker."
+elif ! getent group docker >/dev/null 2>&1; then
+    warn "No existe el grupo 'docker' en /etc/group (posible Docker rootless o socket personalizado)."
+elif id -nG "$CURRENT_USER" 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
     ok "El usuario '${CURRENT_USER}' ya pertenece al grupo docker."
 else
     warn "El usuario '${CURRENT_USER}' NO pertenece al grupo docker. Agregando..."
-    sudo_cmd() { if [[ $EUID -eq 0 ]]; then "$@"; else sudo "$@"; fi; }
-    if sudo_cmd usermod -aG docker "$CURRENT_USER"; then
+    if command -v usermod >/dev/null 2>&1 && sudo_cmd usermod -aG docker "$CURRENT_USER"; then
+        ok "Usuario agregado al grupo docker."
+        ADDED_TO_DOCKER_GROUP=1
+    elif command -v addgroup >/dev/null 2>&1 && sudo_cmd addgroup "$CURRENT_USER" docker; then
         ok "Usuario agregado al grupo docker."
         ADDED_TO_DOCKER_GROUP=1
     else
@@ -229,7 +333,7 @@ elif [[ "$ADDED_TO_DOCKER_GROUP" -eq 1 ]]; then
     warn "Esto es normal: el grupo solo surte efecto en una NUEVA sesión (re-login) o con 'newgrp docker'."
     warn "El script continuará validando el resto; al terminar, ejecuta 'newgrp docker' y vuelve a ejecutar este script."
 else
-    err "Docker no responde. Verifica: sudo systemctl status docker / tu membresía al grupo docker."
+    err "Docker no responde. Verifica que el demonio esté iniciado y tu usuario tenga permisos sobre el socket de Docker."
     exit 1
 fi
 

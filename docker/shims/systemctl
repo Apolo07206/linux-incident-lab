@@ -227,8 +227,14 @@ cmd_status() {
 
     if pid="$(get_unit_pid "$unit" 2>/dev/null)"; then
         mem="$(get_pid_memory "$pid")"
+        local pid_limit="256"
+        if [[ -r /sys/fs/cgroup/pids.max ]]; then
+            local cg_max
+            cg_max="$(tr -d '[:space:]' < /sys/fs/cgroup/pids.max 2>/dev/null || true)"
+            [[ -n "$cg_max" && "$cg_max" != "max" ]] && pid_limit="$cg_max"
+        fi
         echo "   Main PID: ${pid} ($(ps -p "$pid" -o comm= 2>/dev/null || echo 'worker'))"
-        echo "      Tasks: 1 (limit: 128)"
+        echo "      Tasks: 1 (limit: ${pid_limit})"
         echo "     Memory: ${mem}"
         echo "        CPU: $(ps -p "$pid" -o time= 2>/dev/null || echo '00:00:00')"
         echo "     CGroup: /system.slice/${unit}"
@@ -292,6 +298,7 @@ cmd_control() {
         stop)
             local pid
             if pid="$(get_unit_pid "$unit" 2>/dev/null)"; then
+                pkill -TERM -P "$pid" 2>/dev/null || true
                 kill "$pid" 2>/dev/null || true
                 local waited=0
                 while kill -0 "$pid" 2>/dev/null && [[ $waited -lt 30 ]]; do
@@ -299,6 +306,7 @@ cmd_control() {
                     waited=$((waited + 1))
                 done
                 if kill -0 "$pid" 2>/dev/null; then
+                    pkill -KILL -P "$pid" 2>/dev/null || true
                     kill -9 "$pid" 2>/dev/null || true
                     sleep 0.1
                 fi

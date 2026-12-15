@@ -34,8 +34,10 @@ catalog_02_emit() {
 mkdir -p /usr/local/libexec /etc/systemd/system/multi-user.target.wants /var/log/journal-sim
 cat <<'SVCEOF' > "${worker_bin}"
 #!/usr/bin/env bash
+trap 'exit 0' TERM INT
 while true; do
-    sleep 45
+    sleep 5 &
+    wait \$! || true
 done
 SVCEOF
 chmod 755 "${worker_bin}"

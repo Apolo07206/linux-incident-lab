@@ -12,10 +12,10 @@
 **linux-incident-lab** es un entorno práctico en contenedores Docker que simula un servidor Linux interno con comportamientos sospechosos controlados, pensado para investigarse de forma remota como lo haría un analista **SOC L1** o de respuesta a incidentes.
 
 ### Propósito y problema que resuelve
-Muchos laboratorios de ciberseguridad exigen máquinas virtuales pesadas (8–16 GB de RAM), plataformas SIEM complejas o conexión constante a Internet, o bien reducen el aprendizaje a buscar una cadena tipo `FLAG{...}`. En equipos domésticos con recursos limitados (como un servidor Lubuntu de 4 GB de RAM), desplegar entornos realistas suele resultar lento o inviable.
+Muchos laboratorios de ciberseguridad exigen máquinas virtuales pesadas (8–16 GB de RAM), plataformas SIEM complejas o conexión constante a Internet, o bien reducen el aprendizaje a buscar una cadena tipo `FLAG{...}`. En equipos domésticos con recursos limitados (como un equipo Linux con 4 GB de RAM), desplegar entornos realistas suele resultar lento o inviable.
 
 Este proyecto resuelve ese problema ofreciendo un laboratorio:
-- **Muy ligero**: el contenedor en ejecución consume menos de 100 MB de RAM reales (acotado por defecto a 512 MB).
+- **Muy ligero**: el contenedor en ejecución consume menos de 100 MB de RAM reales (acotado por defecto a 768 MB).
 - **Autónomo y reproducible**: cada ejecución genera una combinación distinta y coherente de anomalías dentro de un catálogo seguro.
 - **Orientado a criterio técnico**: simula una asignación laboral real en lugar de un reto tipo CTF.
 
@@ -45,7 +45,7 @@ Este proyecto resuelve ese problema ofreciendo un laboratorio:
 | Escenarios estáticos tras completarlos una vez. | Escenarios dinámicos y correlacionados en cada ejecución. |
 
 ### Cómo funciona internamente y tecnologías utilizadas
-- **Bash + Python 3 (Host Lubuntu)**: menú interactivo (`lab.sh`), generador y correlador de escenarios (`engine/`), limpieza segura y redactor bilingüe (`ai/`).
+- **Bash + Python 3 (Host Linux)**: menú interactivo (`lab.sh`), generador y correlador de escenarios (`engine/`), limpieza segura y redactor bilingüe (`ai/`).
 - **Docker (`debian:bookworm-slim`)**: contenedor aislado sin `--privileged`, con límites estrictos de memoria, CPU y procesos.
 - **OpenSSH (`openssh-server`)**: punto único de entrada remota para el usuario sin privilegios `auditor`.
 - **Simulación ligera de servicios y registros**: colector `/dev/log` (`syslog_sim.py`) y utilidades `systemctl` / `journalctl` en `/usr/local/bin/` que operan sobre unidades `.service` y procesos reales sin ejecutar `systemd` como PID 1.
@@ -58,12 +58,12 @@ Este proyecto resuelve ese problema ofreciendo un laboratorio:
 
 | Equipo | Componente | Mínimo / Requerido | Recomendado |
 | :--- | :--- | :--- | :--- |
-| **Servidor (Lubuntu)** | Sistema operativo | Lubuntu 22.04 / 24.04 (u otra distro Debian/Ubuntu con Docker) | Modo servidor / TTY sin navegador pesado abierto |
-| **Servidor (Lubuntu)** | Memoria RAM | 4 GB totales (contenedor limitado a 512 MB; consumo típico < 100 MB) | 4 GB o superior |
-| **Servidor (Lubuntu)** | Almacenamiento | ~1.5 GB libres para imagen Debian slim y utilidades | 3 GB libres |
-| **Servidor (Lubuntu)** | Software | `docker.io`, `python3`, `iproute2`, `openssh-client`, `bash` | UFW activo en LAN |
-| **Analista (Acer)** | Sistema y cliente | Ubuntu con `openssh-client` | Terminal con soporte UTF-8 |
-| **Red** | Conectividad | Red local (LAN) entre ambos equipos | Sin exposición a Internet |
+| **Host servidor** | Sistema operativo | Cualquier distribución Linux con Docker (`Debian`, `Ubuntu`, `Fedora`, `Arch`, `openSUSE`, `Alpine`, etc.) | Modo servidor / TTY o entorno ligero |
+| **Host servidor** | Memoria RAM | 4 GB totales (contenedor acotado a 768 MB; consumo típico < 100 MB) | 4 GB o superior |
+| **Host servidor** | Almacenamiento | ~1.5 GB libres para imagen del contenedor y utilidades | 3 GB libres |
+| **Host servidor** | Software | `docker`, `python3`, `iproute2`, `openssh-client`, `bash` | Firewall local activo en LAN (`ufw`/`firewalld`/`nftables`) |
+| **Estación analista** | Sistema y cliente | Cualquier cliente SSH (`openssh-client` en Linux/macOS/WSL) | Terminal con soporte UTF-8 |
+| **Red** | Conectividad | Red local (LAN) o loopback entre cliente y servidor | Sin exposición a Internet |
 
 ### Requisitos adicionales para redacción experimental con IA local (opcional)
 
@@ -75,24 +75,25 @@ Este proyecto resuelve ese problema ofreciendo un laboratorio:
 | `llamacpp` (ej. modelo GGUF ~0.5B Q4_K_M) | ≥ 1500 MB libres configurados (`AI_MIN_FREE_RAM_MB`) | Binario `llama-cli` compilado + archivo `.gguf` local | **Experimental (opcional)** |
 | `bitnet` (BitNet.cpp) | ≥ 2000 MB libres configurados (`AI_BITNET_MIN_FREE_RAM_MB`) | CPU con instrucciones `AVX2` (o `NEON`/`ASIMD`), `run_inference.py`, `Clang >= 18`, `CMake >= 3.22` | **Experimental (opcional)** |
 
-*NVIDIA Nemotron-Mini-4B* fue evaluado y **descartado** para este hardware porque su uso real de memoria en inferencia CPU (pesos Q4 + caché KV + runtime) excede el margen seguro de un equipo Lubuntu con 4 GB de RAM.
+*NVIDIA Nemotron-Mini-4B* fue evaluado y **descartado** para este hardware porque su uso real de memoria en inferencia CPU (pesos Q4 + caché KV + runtime) excede el margen seguro de un equipo con 4 GB de RAM.
 
 ---
 
 ## 3. Instrucciones de instalación
 
-### A. En la máquina servidor (Lubuntu)
+### A. En el host Linux con Docker
 
-> **Atajo recomendado:** si quieres preparar todo de una vez (instalar paquetes, arrancar docker, agregarte al grupo docker, validar requisitos y lanzar `./lab.sh`), ejecuta desde este directorio:
+> **Atajo recomendado:** si quieres preparar todo de una vez (detectar gestor de paquetes o herramientas presentes, instalar dependencias faltantes, arrancar docker, agregarte al grupo docker, validar requisitos y lanzar `./lab.sh`), ejecuta desde este directorio:
 > ```bash
 > ./setup_and_run.sh
 > ```
 > El script no incluye credenciales; debes editar `config/lab.conf` y definir `LAB_AUDITOR_PASS` antes de iniciar un escenario. Usa `./setup_and_run.sh --help` para el detalle de cada paso y las notas sobre el grupo `docker`.
 
-1. **Instalar Docker y dependencias del sistema:**
+1. **Instalar Docker y dependencias del sistema (si aún no los tienes):**
+   - Debian / Ubuntu y derivadas: `sudo apt update && sudo apt install -y docker.io python3 iproute2 openssh-client git`
+   - Fedora / RHEL: `sudo dnf install -y docker python3 iproute openssh-clients git`
+   - Arch / Manjaro: `sudo pacman -Sy --needed docker python iproute2 openssh git`
 ```bash
-sudo apt update
-sudo apt install -y docker.io python3 iproute2 openssh-client git
 sudo systemctl enable --now docker
 sudo usermod -aG docker "$USER"
 ```
@@ -125,9 +126,10 @@ docker build -t linux-incident-lab:g5 -f docker/Dockerfile .
 ```
 *(Si omites este paso, `lab.sh` construirá la imagen automáticamente la primera vez que inicies un escenario).*
 
-6. **Opcional — Restringir el puerto SSH (2222) en el firewall solo a tu máquina analista:**
+6. **Opcional — Restringir el puerto SSH (2222) en el firewall solo a tu estación analista:**
 ```bash
-sudo ufw allow from IP_DE_TU_ACER to any port 2222 proto tcp
+# Ejemplo con ufw (o regla equivalente en firewalld / nftables):
+sudo ufw allow from IP_ESTACION_ANALISTA to any port 2222 proto tcp
 ```
 
 7. **Iniciar el laboratorio:**
@@ -135,22 +137,20 @@ sudo ufw allow from IP_DE_TU_ACER to any port 2222 proto tcp
 ./lab.sh
 ```
 
-### B. En la máquina analista (Ubuntu / Acer)
+### B. En la estación de análisis (cliente SSH)
 
-1. **Verificar que tienes cliente SSH instalado:**
-```bash
-sudo apt update && sudo apt install -y openssh-client
-```
+1. **Verificar que tienes cliente SSH instalado (`ssh -V`):**
+   Instala `openssh-client` / `openssh-clients` / `openssh` con el gestor de tu distribución si falta.
 
 2. **Opcional — Generar clave SSH para acceso sin contraseña:**
 ```bash
 ssh-keygen -t ed25519 -f ~/.ssh/lab_incident_ed25519
 ```
-Copia el contenido de `~/.ssh/lab_incident_ed25519.pub` a tu Lubuntu y apunta `LAB_AUTHORIZED_KEY_FILE` hacia ese archivo en `config/lab.conf`.
+Copia el contenido de `~/.ssh/lab_incident_ed25519.pub` al host servidor y apunta `LAB_AUTHORIZED_KEY_FILE` hacia ese archivo en `config/lab.conf`.
 
-3. **Conectarse al laboratorio (cuando Lubuntu indique que está activo):**
+3. **Conectarse al laboratorio (cuando el host indique que está activo):**
 ```bash
-ssh auditor@IP_DE_LUBUNTU -p 2222
+ssh auditor@IP_DEL_HOST -p 2222
 ```
 
 4. **Leer la asignación de trabajo dentro del entorno:**
@@ -164,7 +164,7 @@ cat ~/stock/asignacion_revision.txt
 
 ### Paso a paso desde cero
 
-1. **Iniciar el menú principal en Lubuntu:**
+1. **Iniciar el menú principal en el host:**
    Ejecuta `./lab.sh`. Verás el menú en español:
    - `1. Nuevo laboratorio de investigación.`
    - `2. Consultar información del laboratorio.`
@@ -182,10 +182,10 @@ cat ~/stock/asignacion_revision.txt
    - `ai/narrator.py` redacta `runtime/staging/asignacion_revision.txt` en español e inglés y **termina su ejecución** liberando toda la memoria.
    - `lab.sh` crea el contenedor con `docker create` (sin pasar `LAB_AUDITOR_PASS` como variable de entorno ni argumento de proceso), genera un archivo temporal de credenciales con permisos `600`, copia los artefactos de arranque y autenticación mediante `docker cp`, elimina inmediatamente el temporal del host y ejecuta `docker start`. Si falla la copia o el arranque, limpia automáticamente tanto los temporales como el contenedor incompleto.
    - Dentro del contenedor, `docker/entrypoint.sh` lee la contraseña desde `/run/lab-auth/auditor.pass`, la aplica silenciosamente con `chpasswd`, elimina el archivo al instante, instala `authorized_keys` si procede, aplica el escenario, **borra `/run/lab-init` y `/run/lab-auth`**, arranca `syslog_sim.py`, `cron` y finalmente `sshd`.
-6. **Conectarse mediante SSH:** Desde la máquina analista ejecuta `ssh auditor@IP_DE_LUBUNTU -p 2222` (el puerto y la IP exacta aparecen en pantalla en Lubuntu).
+6. **Conectarse mediante SSH:** Desde la estación de análisis ejecuta `ssh auditor@IP_DEL_HOST -p 2222` (el puerto y la IP exacta aparecen en pantalla).
 7. **Encontrar la asignación:** Abre `~/stock/asignacion_revision.txt`.
 8. **Comenzar la investigación:** Usa tus herramientas Linux habituales desde la sesión SSH y guarda tus conclusiones en `~/notas_investigacion/`.
-9. **Finalizar el laboratorio:** En Lubuntu elige `3. Salir.` en el menú (si `LAB_CLEAN_ON_EXIT="true"`, detiene y elimina el contenedor) o ejecuta:
+9. **Finalizar el laboratorio:** En el host elige `3. Salir.` en el menú (si `LAB_CLEAN_ON_EXIT="true"`, detiene y elimina el contenedor) o ejecuta:
    ```bash
    ./lab.sh --stop
    ```
@@ -193,12 +193,12 @@ cat ~/stock/asignacion_revision.txt
     ```bash
     bash engine/cleanup.sh
     ```
-    Esto elimina el contenedor y los archivos temporales de `runtime/staging/`, **conservando `runtime/ssh_keys/`** para evitar alertas de cambio de clave en tu máquina analista. Si deseas regenerar también las claves SSH del servidor:
+    Esto elimina el contenedor y los archivos temporales de `runtime/staging/`, **conservando `runtime/ssh_keys/`** para evitar alertas de cambio de clave en tu estación cliente. Si deseas regenerar también las claves SSH del servidor:
     ```bash
     bash engine/cleanup.sh --purge-keys
     ```
 
-**Uso sin menú (modo servidor / headless en Lubuntu):**
+**Uso sin menú (modo servidor / headless):**
 ```bash
 ./lab.sh --start medio           # Prepara e inicia el laboratorio (facil|medio|dificil|experto)
 ./lab.sh --start experto D       # Inicia dificultad experto con escenario narrativo D (auto|A|B|C|D|E)
@@ -235,7 +235,7 @@ Aborda cada escenario siguiendo el ciclo de análisis de un **SOC L1**:
 6. **Diferenciación de falsos positivos**: especialmente en dificultad *Difícil*, valida si una tarea o registro corresponde a mantenimiento legítimo antes de clasificarlo como incidente.
 7. **Documentación y contención**: redacta en `~/notas_investigacion/` qué ocurrió, las evidencias correlacionadas (IOCs locales), el posible mecanismo de persistencia y qué acciones de contención propondrías en un servidor real.
 
-*(Si el operador en Lubuntu necesita verificar posteriormente qué cadena fue generada en la última sesión, puede consultar `runtime/last_manifest.json` en el host; ese archivo nunca existe dentro del contenedor).*
+*(Si el operador en el host necesita verificar posteriormente qué cadena fue generada en la última sesión, puede consultar `runtime/last_manifest.json` en el host; ese archivo nunca existe dentro del contenedor).*
 
 ---
 
@@ -245,9 +245,9 @@ Aborda cada escenario siguiendo el ciclo de análisis de un **SOC L1**:
 
 ```mermaid
 flowchart TD
-    A[Operador en Lubuntu: ./lab.sh] --> B[Elegir dificultad: Fácil / Medio / Difícil]
+    A[Operador en host Linux: ./lab.sh] --> B[Elegir dificultad: Fácil / Medio / Difícil / Experto]
     B --> C[engine/cleanup.sh limpia contenedor y staging previo]
-    C --> D[engine/scenario_generator.sh selecciona cadena G5 del catálogo]
+    C --> D[engine/scenario_generator.sh selecciona cadena G5-G12 del catálogo]
     D --> E[Genera apply_scenario.sh + report_context.json + last_manifest.json]
     E --> F[ai/narrator.py evalúa RAM libre y CPU]
     F -->|Modo template o fallback seguro| G[ai/backends/template_backend.py]
@@ -258,25 +258,25 @@ flowchart TD
     J --> K[docker create con --cap-drop=ALL y límites de RAM/CPU]
     K --> L[docker cp inyecta /run/lab-init y docker start]
     L --> M[entrypoint.sh aplica anomalías, borra /run/lab-init e inicia syslog_sim + cron + sshd]
-    M --> N[Analista en Ubuntu conecta por SSH: auditor@IP -p 2222]
+    M --> N[Analista conecta por SSH: auditor@IP -p 2222]
 ```
 
 ### Estructura de directorios
 
 | Ruta | Función |
 | :--- | :--- |
-| `lab.sh` | Lanzador principal para Lubuntu con menú interactivo en español y modo CLI (`--start`, `--stop`, `--status`). |
+| `lab.sh` | Lanzador principal para host Linux con menú interactivo en español y modo CLI (`--start`, `--stop`, `--status`). |
 | `config/lab.conf.example` | Plantilla segura de configuración (copiar a `config/lab.conf`). Define red, límites Docker y opciones de redacción. |
 | `docker/Dockerfile` | Imagen base `debian:bookworm-slim` con utilidades G5, usuario `auditor`, estructura base del servidor y ajustes PAM. |
 | `docker/entrypoint.sh` | Inicializa claves SSH persistentes, lee y elimina el archivo temporal de credenciales (`chpasswd`), inicia el colector `/dev/log` (`syslog_sim.py`), servicios base legítimos, aplica el escenario y elimina `/run/lab-init` y `/run/lab-auth` antes de ejecutar `sshd`. |
-| `docker/sshd_config` | Configuración endurecida de OpenSSH (`PermitRootLogin no`, `AllowUsers auditor`, sin reenvío de puertos ni X11). |
+| `docker/sshd_config` | Configuración endurecida de OpenSSH (`PermitRootLogin no`, `AllowUsers auditor`, `UseDNS no`, keepalives estables, sin reenvío de puertos ni X11). |
 | `docker/shims/` | Implementaciones ligeras de solo lectura sin requerir `systemd` PID 1 ni `--privileged`: `systemctl` (`list-units`, `list-unit-files`, `status`, `is-active`, `is-enabled`, `get-default`, `cat`, `start/stop/restart` como root), `journalctl` (filtros `-u`, `-n`, `-r`, `-p` con prioridad real, `-b`/`-b -1`, `-k`, `--since`/`--until`, `_COMM=`), más `hostnamectl`, `timedatectl`, `last`, `lastb` y `dmesg` marcados como simulación de solo lectura. |
 | `engine/scenario_generator.sh` | Correlacionador de incidentes según dificultad y generador del contexto sanitizado. |
 | `engine/cleanup.sh` | Limpieza segura de contenedor y temporales sin usar `rm -rf` destructivo. |
 | `engine/catalog/` | Catálogo cerrado de 12 categorías G5 (`01_procesos.sh` a `12_configuracion.sh`) con funciones Bash fijas y listas blancas. |
 | `engine/modules/` | Módulos de conocimiento **G1–G12** (`g1..g3`, `g6..g8`, más `g9_identidad_auth`, `g10_persistencia_ejecucion`, `g11_telemetria_fim`, `g12_red_correlacion`). |
 | `engine/telemetry/` | Pipeline de telemetría real (`capability_probe.py`, `identity_audit.py`, `proc_net_collector.py`, `fim_monitor.py`, `event_normalizer.py`, `correlator.py`, `run_pipeline.py`). |
-| `setup_and_run.sh` | Preparación del host Lubuntu: instala paquetes que falten, arranca docker, agrega al grupo docker, valida requisitos y ejecuta `./lab.sh`. |
+| `setup_and_run.sh` | Preparación multi-distro del host Linux: detecta gestor de paquetes o herramientas instaladas, arranca docker, agrega al grupo docker, valida requisitos y ejecuta `./lab.sh`. |
 | `docs/guia_investigacion_g1_g8.md` | Metodología SOC L1/DFIR para los módulos G1–G8: hipótesis, correlación, MITRE ATT&CK y contención. |
 | `docs/guia_investigacion_g9_g12.md` | Guía de investigación G9–G12, uso de `lab-telemetry`, procedencia de eventos y escenarios `A–E`. |
 | `tests/test_lab_telemetry.py` | Suite automatizada de pruebas reales de telemetría, FIM, sockets loopback, correlación y regresión. |
@@ -290,7 +290,7 @@ flowchart TD
 ## 7. Inteligencia artificial opcional
 
 - **Función estricta**: redactar la asignación de trabajo (`asignacion_revision.txt`) en español e inglés a partir de un resumen abstracto (`report_context.json`).
-- **Cuándo se ejecuta y por qué se apaga**: corre únicamente en el host Lubuntu antes de levantar Docker. Tanto `llamacpp_backend.py` como `bitnet_backend.py` finalizan el subproceso en un bloque `finally` con `kill()` si es necesario antes de abrir SSH, garantizando **0 MB de consumo de IA durante la investigación**.
+- **Cuándo se ejecuta y por qué se apaga**: corre únicamente en el host Linux antes de levantar Docker. Tanto `llamacpp_backend.py` como `bitnet_backend.py` finalizan el subproceso en un bloque `finally` con `kill()` si es necesario antes de abrir SSH, garantizando **0 MB de consumo de IA durante la investigación**.
 - **Prohibición de comandos**: ningún modelo recibe permisos ni canal para ejecutar código. Además, `is_safe_report()` en `ai/narrator.py` rechaza cualquier respuesta que contenga rutas (`/etc/`, `/var/`, `/opt/`, `/dev/shm`), comandos (`systemctl`, `journalctl`, `sudo`, `chmod`, `find /`, `ss -`, `rm -`) o formatos CTF.
 - **Respaldo automático garantizado**: si `AI_ENGINE="template"`, si no existe binario/modelo local, si `MemAvailable` en `/proc/meminfo` es inferior al umbral, si falta `AVX2`/`NEON` (BitNet) o si vence `AI_TIMEOUT_SEC` (45s por defecto), el sistema cambia automáticamente a `template_backend.py` y el laboratorio arranca sin interrupciones.
 
@@ -299,7 +299,7 @@ flowchart TD
 ## 8. Seguridad
 
 - **Contenedor sin `--privileged`**: se ejecuta con `--cap-drop=ALL` y únicamente las capacidades requeridas por `sshd`, `cron`, `su` y gestión de permisos (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`, `SYS_CHROOT`, `AUDIT_WRITE`, `KILL`).
-- **Acotación de recursos**: memoria (`512m`), CPU (`1.0`) y procesos (`128` PIDs) limitados para evitar agotamiento de RAM en Lubuntu.
+- **Acotación de recursos**: memoria (`768m`), swap (`1024m`), CPU (`1.0`) y procesos (`256` PIDs) limitados por defecto para evitar agotamiento de RAM en equipos con 4 GB sin provocar cierres por OOM.
 - **Acceso SSH controlado y protección de credenciales**: enlazado por defecto a la IP LAN detectada (no `0.0.0.0`), restringido a `AllowUsers auditor` (usuario fijo en G5), con `PermitRootLogin no` y túneles/forwarding deshabilitados. La contraseña de `auditor` se transfiere mediante archivo efímero (`0600`) copiado antes de `docker start` y eliminado de inmediato, evitando exponerla en variables de entorno o en `docker inspect`.
 - **Anomalías seguras y reversibles**: no se usa `rm -rf`, no se modifican `/etc/passwd`, `/etc/shadow` ni `PATH`, los drop-ins en `/etc/sudoers.d/` se validan con `visudo -cf`, y los listeners locales escuchan únicamente en `127.0.0.1`.
 - **Limitación importante**: es una herramienta de entrenamiento local. No expongas el puerto SSH del laboratorio a Internet ni ejecutes el proyecto en servidores de producción.
@@ -312,11 +312,11 @@ flowchart TD
 | :--- | :--- | :--- |
 | **Docker no inicia o `permission denied`** | El servicio `docker` está detenido o tu usuario no pertenece al grupo `docker`. | Ejecuta `sudo systemctl enable --now docker` y `sudo usermod -aG docker "$USER"` (luego reinicia sesión). |
 | **Permiso denegado al ejecutar `./lab.sh`** | Falta el bit de ejecución tras clonar el repositorio. | Ejecuta `chmod +x lab.sh setup_and_run.sh engine/*.sh engine/catalog/*.sh engine/modules/*/inject.sh engine/modules/g3_filesystem/host/*.sh docker/entrypoint.sh docker/shims/* ai/narrator.py`. |
-| **Error al construir la imagen Docker** | Sin conectividad temporal durante `apt-get` en Lubuntu o caché APT corrupta. | Verifica acceso a Internet **solo durante el `docker build` inicial** y reintenta con `docker build --no-cache -t linux-incident-lab:g5 -f docker/Dockerfile .`. |
-| **No se puede conectar por SSH / `Connection timed out`** | Firewall (`ufw`) bloqueando el puerto configurado (`2222`) o IP incorrecta. | En Lubuntu revisa `sudo ufw status` y permite el puerto desde tu Acer; verifica IP con `./lab.sh --status`. |
+| **Error al construir la imagen Docker** | Sin conectividad temporal durante el build de la imagen base. | Verifica acceso a Internet **solo durante el `docker build` inicial** y reintenta con `docker build --no-cache -t linux-incident-lab:g5 -f docker/Dockerfile .`. |
+| **No se puede conectar por SSH / `Connection timed out`** | Firewall (`ufw`, `firewalld`, `nftables`) bloqueando el puerto configurado (`2222`) o IP incorrecta. | En el host revisa las reglas del firewall y permite el puerto desde tu estación analista; verifica IP con `./lab.sh --status`. |
 | **`Connection refused` en puerto SSH** | El contenedor está detenido o `sshd` falló al arrancar. | Comprueba con `./lab.sh --status` y revisa `docker logs linux-incident-lab`. |
 | **Error de autenticación SSH** | Contraseña incorrecta, solo espacios o `LAB_SSH_KEY_ONLY="true"` sin archivo `.pub` válido. | Revisa `LAB_AUDITOR_PASS`, verifica que `LAB_AUTHORIZED_KEY_FILE` apunte a una clave pública `.pub` legible y reinicia el escenario con `./lab.sh --start facil`. |
-| **Alerta `REMOTE HOST IDENTIFICATION HAS CHANGED`** | Se regeneraron las claves del contenedor (ej. tras usar `--purge-keys`). | En tu Acer ejecuta `ssh-keygen -R "[IP_DE_LUBUNTU]:2222"` y vuelve a conectar. |
+| **Alerta `REMOTE HOST IDENTIFICATION HAS CHANGED`** | Se regeneraron las claves del contenedor (ej. tras usar `--purge-keys`). | En tu estación cliente ejecuta `ssh-keygen -R "[IP_DEL_HOST]:2222"` y vuelve a conectar. |
 | **El puerto ya está ocupado** | Otro servicio o instancia previa usa el puerto `2222`. | Ejecuta `./lab.sh --stop` o cambia `LAB_SSH_PORT` (ej. `"2223"`) en `config/lab.conf`. |
 | **No se detecta correctamente la IP LAN** | Equipo sin ruta por defecto (`ip route get 1.1.1.1`) o múltiples interfaces virtuales. | Define manualmente `LAB_SSH_BIND_IP="192.168.X.Y"` en `config/lab.conf` con tu IP LAN real (`ip -4 addr`). |
 | **No hay suficiente RAM para IA** | `MemAvailable` en `/proc/meminfo` está por debajo de `AI_MIN_FREE_RAM_MB` (1500 MB) o `AI_BITNET_MIN_FREE_RAM_MB` (2000 MB). | Comportamiento esperado: `ai/narrator.py` pasa automáticamente a `template`. Cierra aplicaciones pesadas o usa `AI_ENGINE="template"`. |

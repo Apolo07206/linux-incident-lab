@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# MÓDULO G3 (HOST Lubuntu) - Desmonta la imagen de evidencia de solo lectura
+# MÓDULO G3 (HOST Linux) - Desmonta la imagen de evidencia de solo lectura
 # ==============================================================================
 # Uso: sudo ./umount_evidence_image.sh /mnt/evidencia-host
 # ==============================================================================

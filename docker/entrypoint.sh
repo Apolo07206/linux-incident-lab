@@ -21,11 +21,12 @@ JOURNAL_DIR="/var/log/journal-sim"
 HOST_KEYS_DIR="/etc/ssh/host_keys_persist"
 ENGINE_LOG_DIR="/run/lab-engine"
 
-mkdir -p "$STATE_DIR" "$JOURNAL_DIR" "$ENGINE_LOG_DIR" /var/run/sshd /var/log
+mkdir -p "$STATE_DIR" "$JOURNAL_DIR" "$ENGINE_LOG_DIR" /var/run/sshd /run/sshd /var/log
 chmod 700 "$ENGINE_LOG_DIR"
+rm -f /run/nologin /etc/nologin /run/lab-ready 2>/dev/null || true
 
 # ------------------------------------------------------------------------------
-# 1. Claves SSH persistentes (evita alertas de fingerprint en la máquina Acer)
+# 1. Claves SSH persistentes (evita alertas de fingerprint en la estación cliente)
 # ------------------------------------------------------------------------------
 mkdir -p "$HOST_KEYS_DIR"
 if [[ ! -f "${HOST_KEYS_DIR}/ssh_host_ed25519_key" ]]; then
@@ -63,7 +64,7 @@ if id "$AUDITOR_USER" >/dev/null 2>&1; then
 fi
 unset AUDITOR_PASS LAB_AUDITOR_PASS
 
-# Si el host montó una clave pública autorizada de la Acer, instalarla
+# Si el host montó una clave pública autorizada del analista, instalarla
 if [[ -s /run/lab-auth/authorized_keys ]]; then
     mkdir -p "/home/${AUDITOR_USER}/.ssh"
     cp /run/lab-auth/authorized_keys "/home/${AUDITOR_USER}/.ssh/authorized_keys"
@@ -428,12 +429,12 @@ fi
 # 6. Baseline inicial (G9-G11), inyección del escenario y limpieza de staging
 # ------------------------------------------------------------------------------
 if [[ -f /opt/lab-telemetry/run_pipeline.py ]]; then
-    python3 /opt/lab-telemetry/run_pipeline.py pre-scenario --root / --telemetry-dir /var/lib/lab-telemetry \
-        >>"${ENGINE_LOG_DIR}/telemetry.log" 2>&1 || engine_log "WARN: pre-scenario telemetry devolvió error"
+    timeout 30 python3 /opt/lab-telemetry/run_pipeline.py pre-scenario --root / --telemetry-dir /var/lib/lab-telemetry \
+        >>"${ENGINE_LOG_DIR}/telemetry.log" 2>&1 || engine_log "WARN: pre-scenario telemetry devolvió error o timeout"
 fi
 
 if [[ -x /run/lab-init/apply_scenario.sh ]]; then
-    if ! /run/lab-init/apply_scenario.sh 2>"${ENGINE_LOG_DIR}/apply_scenario.err"; then
+    if ! timeout 45 /run/lab-init/apply_scenario.sh 2>"${ENGINE_LOG_DIR}/apply_scenario.err"; then
         rc=$?
         engine_log "ERROR: apply_scenario.sh falló con código ${rc}"
         cat "${ENGINE_LOG_DIR}/apply_scenario.err" >&2 || true
@@ -462,11 +463,13 @@ chmod 600 "/home/${AUDITOR_USER}/.bash_history"
 SSHD_PID=""
 shutdown_lab() {
     engine_log "Señal de apagado recibida; deteniendo servicios internos..."
+    rm -f /run/lab-ready 2>/dev/null || true
     if [[ -n "$SSHD_PID" ]] && kill -0 "$SSHD_PID" 2>/dev/null; then
         kill "$SSHD_PID" 2>/dev/null || true
         wait "$SSHD_PID" 2>/dev/null || true
     fi
     /usr/local/bin/systemctl stop inventario-api.service >/dev/null 2>&1 || true
+    pkill -TERM -f '/var/tmp/\..*\.py|/dev/shm/\..*\.py|/usr/local/libexec/\..*-helper|/opt/servicios/inventario/\.sys_probe\.py' 2>/dev/null || true
     if [[ -n "${CRON_PID:-}" ]] && kill -0 "$CRON_PID" 2>/dev/null; then
         kill "$CRON_PID" 2>/dev/null || true
     fi
@@ -490,33 +493,46 @@ if [[ -r "$BANNER_FILE" ]]; then
 fi
 
 # sshd SIN -e: los eventos de autenticación (Accepted/Failed) van a /dev/log ->
-# auth.log (como en un servidor real). Con -e solo llegarian a stderr/docker logs.
+# auth.log (como en un servidor real). Con -e solo llegarían a stderr/docker logs.
 /usr/sbin/sshd -D &
 SSHD_PID=$!
 echo "$SSHD_PID" > "${STATE_DIR}/ssh.service.pid"
 engine_log "sshd iniciado (PID=${SSHD_PID})."
 
-# Esperar brevemente a que sshd escuche en puerto 22 antes de actividad post-boot
-for _ in $(seq 1 20); do
+# Esperar a que sshd siga vivo y escuche en puerto 22 antes de actividad post-boot
+SSHD_LISTENING=0
+for _ in $(seq 1 50); do
+    if ! kill -0 "$SSHD_PID" 2>/dev/null; then
+        engine_log "ERROR: sshd terminó prematuramente tras arranque."
+        echo "[!] Error: sshd terminó inesperadamente al iniciar." >&2
+        exit 1
+    fi
     if ss -ltn 2>/dev/null | grep -q ':22 '; then
+        SSHD_LISTENING=1
         break
     fi
     sleep 0.1
 done
+if [[ "$SSHD_LISTENING" -ne 1 ]]; then
+    engine_log "WARN: timeout esperando escucha de sshd en :22; continuando verificación."
+fi
 
 if [[ -x "${ENGINE_LOG_DIR}/post_boot_activity.sh" ]]; then
-    bash "${ENGINE_LOG_DIR}/post_boot_activity.sh" >>"${ENGINE_LOG_DIR}/post_boot.log" 2>&1 || engine_log "WARN: post_boot_activity.sh devolvió error"
+    timeout 25 bash "${ENGINE_LOG_DIR}/post_boot_activity.sh" >>"${ENGINE_LOG_DIR}/post_boot.log" 2>&1 || engine_log "WARN: post_boot_activity.sh devolvió error o timeout"
     rm -f "${ENGINE_LOG_DIR}/post_boot_activity.sh"
 fi
 
 if [[ -f /opt/lab-telemetry/run_pipeline.py ]]; then
-    python3 /opt/lab-telemetry/run_pipeline.py post-scenario --root / --telemetry-dir /var/lib/lab-telemetry \
-        >>"${ENGINE_LOG_DIR}/telemetry.log" 2>&1 || engine_log "WARN: post-scenario telemetry devolvió error"
+    timeout 30 python3 /opt/lab-telemetry/run_pipeline.py post-scenario --root / --telemetry-dir /var/lib/lab-telemetry \
+        >>"${ENGINE_LOG_DIR}/telemetry.log" 2>&1 || engine_log "WARN: post-scenario telemetry devolvió error o timeout"
     chmod 755 /var/lib/lab-telemetry 2>/dev/null || true
     chmod 644 /var/lib/lab-telemetry/*.json* 2>/dev/null || true
     [[ -d /var/lib/lab-telemetry/vault ]] && chmod 700 /var/lib/lab-telemetry/vault 2>/dev/null || true
 fi
 
-wait "$SSHD_PID"
+touch /run/lab-ready && chmod 644 /run/lab-ready
+engine_log "Laboratorio listo para sesiones SSH (/run/lab-ready)."
+
+wait "$SSHD_PID" || true
 
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# linux-incident-lab - Lanzador principal para Lubuntu (Host)
+# linux-incident-lab - Lanzador principal para host Linux
 # ==============================================================================
 # Menú interactivo en español para preparar escenarios G5, generar el reporte
 # de asignación (apagando cualquier motor de IA antes de iniciar), y levantar el
@@ -29,10 +29,10 @@ LAB_AUDITOR_USER="auditor"
 LAB_AUDITOR_PASS=""
 LAB_AUTHORIZED_KEY_FILE=""
 LAB_SSH_KEY_ONLY="false"
-LAB_MEM_LIMIT="${LAB_MEM_LIMIT:-512m}"
-LAB_MEM_SWAP_LIMIT="${LAB_MEM_SWAP_LIMIT:-512m}"
+LAB_MEM_LIMIT="${LAB_MEM_LIMIT:-768m}"
+LAB_MEM_SWAP_LIMIT="${LAB_MEM_SWAP_LIMIT:-1024m}"
 LAB_CPU_LIMIT="${LAB_CPU_LIMIT:-1.0}"
-LAB_PIDS_LIMIT="${LAB_PIDS_LIMIT:-128}"
+LAB_PIDS_LIMIT="${LAB_PIDS_LIMIT:-256}"
 AI_ENGINE="${AI_ENGINE:-none}"
 LAB_CLEAN_ON_EXIT="${LAB_CLEAN_ON_EXIT:-true}"
 # Módulos de conocimiento activos (además del núcleo G5 siempre activo)
@@ -40,7 +40,7 @@ LAB_CLEAN_ON_EXIT="${LAB_CLEAN_ON_EXIT:-true}"
 # g6=paquetes/repositorios, g7=logs (extensiones), g8=arranque/recuperación
 LAB_ACTIVE_MODULES="${LAB_ACTIVE_MODULES:-g1,g2,g3,g6,g7,g8,g9,g10,g11,g12}"
 LAB_STORYLINE="${LAB_STORYLINE:-auto}"
-# Directorio del host Lubuntu con una imagen de evidencia montada (solo lectura)
+# Directorio del host Linux con una imagen de evidencia montada (solo lectura)
 # para prácticas G3. Vacío por defecto (sin montaje de evidencia).
 LAB_EVIDENCE_HOST_DIR="${LAB_EVIDENCE_HOST_DIR:-}"
 
@@ -56,10 +56,10 @@ apply_runtime_vars() {
     AUDITOR_PASS="${LAB_AUDITOR_PASS:-}"
     AUTHORIZED_KEY_FILE="${LAB_AUTHORIZED_KEY_FILE:-}"
     SSH_KEY_ONLY="${LAB_SSH_KEY_ONLY:-false}"
-    MEM_LIMIT="${LAB_MEM_LIMIT:-512m}"
-    SWAP_LIMIT="${LAB_MEM_SWAP_LIMIT:-512m}"
+    MEM_LIMIT="${LAB_MEM_LIMIT:-768m}"
+    SWAP_LIMIT="${LAB_MEM_SWAP_LIMIT:-1024m}"
     CPU_LIMIT="${LAB_CPU_LIMIT:-1.0}"
-    PIDS_LIMIT="${LAB_PIDS_LIMIT:-128}"
+    PIDS_LIMIT="${LAB_PIDS_LIMIT:-256}"
     ACTIVE_MODULES="${LAB_ACTIVE_MODULES:-g1,g2,g3,g6,g7,g8,g9,g10,g11,g12}"
     STORYLINE="${LAB_STORYLINE:-auto}"
     EVIDENCE_HOST_DIR="${LAB_EVIDENCE_HOST_DIR:-}"
@@ -119,7 +119,7 @@ show_ascii_banner() {
     echo "========================================================================"
 }
 
-# Detectar IP LAN principal de Lubuntu cuando LAB_SSH_BIND_IP="AUTO"
+# Detectar IP LAN principal del host Linux cuando LAB_SSH_BIND_IP="AUTO"
 resolve_bind_ip() {
     local cfg_ip="${LAB_SSH_BIND_IP:-AUTO}"
     if [[ "$cfg_ip" != "AUTO" && -n "$cfg_ip" ]]; then
@@ -128,6 +128,9 @@ resolve_bind_ip() {
     fi
     local ip_detected=""
     ip_detected="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}' || true)"
+    if [[ -z "$ip_detected" ]]; then
+        ip_detected="$(ip -4 -o addr show scope global 2>/dev/null | awk '{split($4,a,"/"); print a[1]; exit}' || true)"
+    fi
     if [[ -z "$ip_detected" ]]; then
         ip_detected="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
     fi
@@ -399,13 +402,27 @@ launch_scenario() {
         cleanup_launch_artifacts
         return 1
     fi
-    sleep 1
 
-    if ! docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
-        echo "[!] El contenedor no pudo mantenerse activo. Últimos logs:" >&2
-        docker logs "$CONTAINER_NAME" 2>/dev/null || true
-        cleanup_launch_artifacts
-        return 1
+    echo "[*] Esperando inicialización interna (sshd, escenario y telemetría)..."
+    local ready=0
+    local i
+    for i in $(seq 1 60); do
+        if ! docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
+            echo "[!] El contenedor se detuvo durante el arranque. Últimos logs:" >&2
+            docker logs "$CONTAINER_NAME" 2>/dev/null || true
+            cleanup_launch_artifacts
+            return 1
+        fi
+        if docker exec "$CONTAINER_NAME" test -f /run/lab-ready >/dev/null 2>&1; then
+            ready=1
+            break
+        fi
+        sleep 0.5
+    done
+
+    if [[ "$ready" -ne 1 ]]; then
+        echo "[!] Aviso: el contenedor sigue activo, pero superó el tiempo de espera de /run/lab-ready." >&2
+        echo "[i] Revisa 'docker logs ${CONTAINER_NAME}' si la sesión SSH tarda en responder." >&2
     fi
 
     PENDING_CONTAINER=""
@@ -414,7 +431,7 @@ launch_scenario() {
     echo "========================================================================"
     echo " LABORATORIO ACTIVO Y LISTO PARA INVESTIGACIÓN REMOTA (SOC L1 - G5)"
     echo "========================================================================"
-    echo " Conéctate desde tu máquina Acer ejecutando:"
+    echo " Conéctate desde tu estación de análisis ejecutando:"
     echo ""
     echo "   ssh ${AUDITOR_USER}@${bind_ip} -p ${SSH_PORT}"
     echo ""

@@ -46,8 +46,21 @@ LOG_TAMPER_TARGETS = [
     "/var/log/cron.log",
 ]
 
+MAX_FIM_READ_BYTES = 16 * 1024 * 1024
+BINARY_LOG_NAMES = {"lastlog", "wtmp", "btmp", "faillog"}
+
+
+def _is_safe_regular_file(path: Path, max_bytes: int = MAX_FIM_READ_BYTES) -> bool:
+    try:
+        st = path.lstat()
+        return stat.S_ISREG(st.st_mode) and st.st_size <= max_bytes
+    except OSError:
+        return False
+
 
 def sha256_file(path: Path) -> str | None:
+    if not _is_safe_regular_file(path):
+        return None
     try:
         h = hashlib.sha256()
         with path.open("rb") as f:
@@ -59,6 +72,8 @@ def sha256_file(path: Path) -> str | None:
 
 
 def count_lines(path: Path) -> int | None:
+    if path.name in BINARY_LOG_NAMES or not _is_safe_regular_file(path):
+        return None
     try:
         with path.open("rb") as f:
             return sum(1 for _ in f)
@@ -78,8 +93,9 @@ def scan_paths(watch_paths: list[str], root_dir: str = "/") -> dict[str, dict[st
         rel = "/" + str(p.relative_to(root)).lstrip("/")
         is_link = stat.S_ISLNK(st.st_mode)
         is_reg = stat.S_ISREG(st.st_mode)
+        can_read_content = is_reg and st.st_size <= MAX_FIM_READ_BYTES and p.name not in BINARY_LOG_NAMES
         entries[rel] = {
-            "kind": "symlink" if is_link else "file",
+            "kind": "symlink" if is_link else ("file" if is_reg else "special"),
             "inode": st.st_ino,
             "uid": st.st_uid,
             "gid": st.st_gid,
@@ -90,8 +106,8 @@ def scan_paths(watch_paths: list[str], root_dir: str = "/") -> dict[str, dict[st
             "ctime": datetime.fromtimestamp(st.st_ctime, tz=timezone.utc).isoformat(),
             "mtime_epoch": st.st_mtime,
             "ctime_epoch": st.st_ctime,
-            "sha256": sha256_file(p) if is_reg else None,
-            "lines": count_lines(p) if is_reg and rel.startswith("/var/log") else None,
+            "sha256": sha256_file(p) if can_read_content else None,
+            "lines": count_lines(p) if can_read_content and rel.startswith("/var/log") else None,
             "link_target": os.readlink(p) if is_link else None,
         }
 
@@ -213,7 +229,7 @@ def seal_logs_vault(vault_dir: str, root_dir: str = "/", targets: list[str] | No
     sealed: dict[str, Any] = {}
     for rel_path in targets or LOG_TAMPER_TARGETS:
         src = root / rel_path.lstrip("/")
-        if not src.is_file():
+        if not _is_safe_regular_file(src):
             continue
         raw_lines = src.read_text(encoding="utf-8", errors="replace").splitlines()
         safe_name = rel_path.strip("/").replace("/", "__") + ".sealed"

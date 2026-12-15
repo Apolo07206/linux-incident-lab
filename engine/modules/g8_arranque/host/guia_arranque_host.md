@@ -1,6 +1,6 @@
-# G8 (HOST Lubuntu) - Inspección del flujo de arranque real
+# G8 (HOST Linux) - Inspección del flujo de arranque real
 
-El contenedor del laboratorio **no posee kernel, /boot, GRUB ni initrd propios**: comparte el kernel del host Lubuntu. Por eso, para estudiar el flujo de arranque real (firmware → bootloader → kernel → init/systemd) se practica en el **host**, en modo solo lectura, y el estado del arranque del contenedor se consulta con los shims del entorno (`journalctl -b`, `-b -1`, `systemctl get-default`, `dmesg` simulado).
+El contenedor del laboratorio **no posee kernel, /boot, GRUB ni initrd propios**: comparte el kernel del host Linux. Por eso, para estudiar el flujo de arranque real (firmware → bootloader → kernel → init/systemd) se practica en el **host**, en modo solo lectura, y el estado del arranque del contenedor se consulta con los shims del entorno (`journalctl -b`, `-b -1`, `systemctl get-default`, `dmesg` simulado).
 
 ## Qué inspeccionar en el host (solo lectura)
 
