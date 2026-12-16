@@ -40,6 +40,7 @@ LAB_CLEAN_ON_EXIT="${LAB_CLEAN_ON_EXIT:-false}"
 # g6=paquetes/repositorios, g7=logs (extensiones), g8=arranque/recuperación
 LAB_ACTIVE_MODULES="${LAB_ACTIVE_MODULES:-g1,g2,g3,g6,g7,g8,g9,g10,g11,g12}"
 LAB_STORYLINE="${LAB_STORYLINE:-auto}"
+LAB_SEED="${LAB_SEED:-}"
 # Directorio del host Linux con una imagen de evidencia montada (solo lectura)
 # para prácticas G3. Vacío por defecto (sin montaje de evidencia).
 LAB_EVIDENCE_HOST_DIR="${LAB_EVIDENCE_HOST_DIR:-}"
@@ -79,6 +80,7 @@ apply_runtime_vars() {
     SSH_KEY_ONLY="${LAB_SSH_KEY_ONLY:-false}"
     ACTIVE_MODULES="${LAB_ACTIVE_MODULES:-g1,g2,g3,g6,g7,g8,g9,g10,g11,g12}"
     STORYLINE="${LAB_STORYLINE:-auto}"
+    SEED_LAB="${LAB_SEED:-}"
     EVIDENCE_HOST_DIR="${LAB_EVIDENCE_HOST_DIR:-}"
     CPU_LIMIT="${LAB_CPU_LIMIT:-1.0}"
 
@@ -165,7 +167,7 @@ load_config() {
 }
 
 show_help() {
-    echo "Uso: $0 [--start facil|medio|dificil|experto [auto|A|B|C|D|E] | --stop | --status | --help]"
+    echo "Uso: $0 [--start facil|medio|dificil|experto [auto|A|B|C|D|E] [--seed VALOR] | --stop | --status | --help]"
 }
 
 show_ascii_banner() {
@@ -333,7 +335,8 @@ validate_credentials() {
 
 launch_scenario() {
     local difficulty="$1"
-    local storyline="${2:-${STORYLINE:-auto}}"
+    local cli_storyline="${2:-}"
+    local cli_seed="${3:-}"
 
     # Validar dificultad antes de tocar configuración o limpiar contenedor activo
     case "$difficulty" in
@@ -343,15 +346,23 @@ launch_scenario() {
             return 1
             ;;
     esac
-    case "$storyline" in
-        auto|A|B|C|D|E) ;;
-        *) storyline="auto" ;;
-    esac
 
     load_config required || return 1
     validate_credentials || return 1
     check_docker || return 1
     ensure_image
+
+    local storyline="${cli_storyline:-${STORYLINE:-auto}}"
+    case "$storyline" in
+        auto|A|B|C|D|E) ;;
+        *) storyline="auto" ;;
+    esac
+    if [[ "$difficulty" == "facil" && "$storyline" != "auto" ]]; then
+        echo "[!] Aviso: en dificultad 'facil' solo se permiten escenarios de nivel fácil; ignorando storyline '${storyline}'." >&2
+        storyline="auto"
+    fi
+
+    local seed_value="${cli_seed:-${SEED_LAB:-}}"
 
     mkdir -p "${BASE_DIR}/runtime/ssh_keys" "${BASE_DIR}/runtime/staging"
 
@@ -363,8 +374,8 @@ launch_scenario() {
     echo "[*] Limpiando instancia previa..."
     bash "${BASE_DIR}/engine/cleanup.sh"
 
-    echo "[*] Generando escenario (dificultad: ${difficulty}, storyline: ${storyline}, módulos: ${ACTIVE_MODULES})..."
-    bash "${BASE_DIR}/engine/scenario_generator.sh" "$difficulty" "$ACTIVE_MODULES" "$storyline"
+    echo "[*] Generando escenario (dificultad: ${difficulty}, storyline: ${storyline}, semilla: ${seed_value:-aleatoria}, módulos: ${ACTIVE_MODULES})..."
+    bash "${BASE_DIR}/engine/scenario_generator.sh" "$difficulty" "$ACTIVE_MODULES" "$storyline" "$seed_value"
 
     # En este punto cualquier proceso de redacción/IA ya terminó y liberó la RAM.
     if [[ ! -f "${BASE_DIR}/runtime/staging/apply_scenario.sh" ]] || \
@@ -505,6 +516,11 @@ launch_scenario() {
     else
         echo " Autenticación      : Contraseña configurada en config/lab.conf"
     fi
+    local effective_seed="${seed_value:-aleatoria}"
+    if [[ -f "${BASE_DIR}/runtime/staging/report_context.json" ]]; then
+        effective_seed="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("seed",""))' "${BASE_DIR}/runtime/staging/report_context.json" 2>/dev/null || echo "${effective_seed}")"
+    fi
+    echo " Dificultad / Seed  : ${difficulty} | ${effective_seed}"
     echo " Orden de trabajo   : ~/stock/asignacion_revision.txt"
     echo " Estado IA local    : Apagada (0 MB en uso durante la investigación)"
     echo " Para detener luego : ./lab.sh --stop"
@@ -606,13 +622,38 @@ case "${1:-}" in
         interactive_menu
         ;;
     --start)
-        if [[ $# -ge 3 ]]; then
-            launch_scenario "$2" "$3"
-        elif [[ $# -ge 2 ]]; then
-            launch_scenario "$2"
-        else
-            launch_scenario "facil"
-        fi
+        shift
+        start_diff=""
+        start_story=""
+        start_seed=""
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+                --seed)
+                    shift
+                    if [[ $# -eq 0 ]]; then
+                        echo "[!] Error: --seed requiere un valor." >&2
+                        exit 1
+                    fi
+                    start_seed="$1"
+                    ;;
+                --seed=*)
+                    start_seed="${1#--seed=}"
+                    ;;
+                *)
+                    if [[ -z "$start_diff" ]]; then
+                        start_diff="$1"
+                    elif [[ -z "$start_story" ]]; then
+                        start_story="$1"
+                    else
+                        echo "[!] Argumento inesperado en --start: $1" >&2
+                        show_help >&2
+                        exit 1
+                    fi
+                    ;;
+            esac
+            shift
+        done
+        launch_scenario "${start_diff:-facil}" "$start_story" "$start_seed"
         ;;
     --stop)
         bash "${BASE_DIR}/engine/cleanup.sh"

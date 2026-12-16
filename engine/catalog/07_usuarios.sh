@@ -16,14 +16,24 @@
 
 catalog_07_emit() {
     local target_acct="${1:-backup}"
+    local src_ip="${2:-10.10.42.88}"
+    local src_port="${3:-51290}"
 
     case "$target_acct" in
         backup|games) ;;
         *) target_acct="backup" ;;
     esac
+    case "$src_ip" in
+        10.10.42.88|10.10.42.105|172.16.31.44) ;;
+        *) src_ip="10.10.42.88" ;;
+    esac
+    case "$src_port" in
+        51290|52418|53804|54112) ;;
+        *) src_port="51290" ;;
+    esac
 
     if [[ "$target_acct" == "backup" ]]; then
-        cat <<'EOF'
+        cat <<EOF
 # --- [USER-01] Actividad anómala en cuenta de sistema 'backup' ---
 mkdir -p /var/backups/.ssh
 printf "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyLabAuditOnlyNoAccess001 soporte@externo\n" > /var/backups/.ssh/authorized_keys
@@ -40,19 +50,19 @@ HISTEOF
 chown backup:backup /var/backups/.bash_history
 chmod 600 /var/backups/.bash_history
 
-printf "%s %s sshd[714]: Accepted publickey for backup from 10.10.42.88 port 51290 ssh2: ED25519 SHA256:xY9kMockFingerprint\n" "$(date '+%b %e %H:%M:%S')" "$(hostname)" >> /var/log/auth.log
-printf "%s %s systemd-logind[92]: New session 44 of user backup.\n" "$(date '+%b %e %H:%M:%S')" "$(hostname)" >> /var/log/auth.log
+printf "%s %s sshd[714]: Accepted publickey for backup from %s port %s ssh2: ED25519 SHA256:xY9kMockFingerprint\n" "\$(date '+%b %e %H:%M:%S')" "\$(hostname)" "${src_ip}" "${src_port}" >> /var/log/auth.log
+printf "%s %s systemd-logind[92]: New session 44 of user backup.\n" "\$(date '+%b %e %H:%M:%S')" "\$(hostname)" >> /var/log/auth.log
 EOF
     else
-        cat <<'EOF'
+        cat <<EOF
 # --- [USER-01] Actividad anómala en cuenta de sistema 'games' ---
 mkdir -p /usr/games/.local_work
-printf "nota=revision_interna\n" > /usr/games/.local_work/estado.txt
+printf "nota=revision_interna\norigen=%s\n" "${src_ip}" > /usr/games/.local_work/estado.txt
 chown -R games:games /usr/games/.local_work
 chmod 700 /usr/games/.local_work
 
-printf "%s %s su[731]: (to games) www-data on none\n" "$(date '+%b %e %H:%M:%S')" "$(hostname)" >> /var/log/auth.log
-printf "%s %s su[731]: pam_unix(su:session): session opened for user games(uid=5) by (uid=33)\n" "$(date '+%b %e %H:%M:%S')" "$(hostname)" >> /var/log/auth.log
+printf "%s %s su[731]: (to games) www-data on none\n" "\$(date '+%b %e %H:%M:%S')" "\$(hostname)" >> /var/log/auth.log
+printf "%s %s su[731]: pam_unix(su:session): session opened for user games(uid=5) by (uid=33)\n" "\$(date '+%b %e %H:%M:%S')" "\$(hostname)" >> /var/log/auth.log
 EOF
     fi
 }

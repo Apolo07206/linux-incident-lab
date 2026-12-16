@@ -16,6 +16,7 @@
 catalog_01_emit() {
     local worker_tag="${1:-cache_sync}"
     local owner_user="${2:-www-data}"
+    local loc_variant="${3:-shm}"
 
     # Validación estricta por lista blanca
     case "$worker_tag" in
@@ -26,8 +27,15 @@ catalog_01_emit() {
         www-data|auditor|backup) ;;
         *) owner_user="www-data" ;;
     esac
+    case "$loc_variant" in
+        shm|vartmp) ;;
+        *) loc_variant="shm" ;;
+    esac
 
     local script_path="/dev/shm/.${worker_tag}.py"
+    if [[ "$loc_variant" == "vartmp" ]]; then
+        script_path="/var/tmp/.${worker_tag}.py"
+    fi
     local log_note="/var/log/syslog"
 
     cat <<EOF

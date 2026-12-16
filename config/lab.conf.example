@@ -68,6 +68,9 @@ LAB_CLEAN_ON_EXIT="false"
 # g9=identidad/autenticación, g10=persistencia/ejecución, g11=telemetría/FIM, g12=red/correlación
 LAB_ACTIVE_MODULES="g1,g2,g3,g6,g7,g8,g9,g10,g11,g12"
 
+# Semilla opcional para reproducir un escenario concreto (vacío = aleatorio en cada arranque)
+LAB_SEED=""
+
 # Directorio del host con una imagen de evidencia montada (solo lectura)
 # para prácticas G3 (montaje ro,loop,noexec,nodev,nosuid). Vacío = sin evidencia.
 # Ver engine/modules/g3_filesystem/host/mount_evidence_image.sh

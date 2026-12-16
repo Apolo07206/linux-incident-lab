@@ -37,7 +37,72 @@ case "$STORYLINE" in
     *) STORYLINE="auto" ;;
 esac
 
+# Filtro estricto: la dificultad elegida nunca permite storylines de nivel superior
+case "$DIFFICULTY" in
+    facil)
+        if [[ "$STORYLINE" != "auto" ]]; then
+            echo "[!] Aviso: el storyline '${STORYLINE}' requiere dificultad superior; forzando modo 'auto' exclusivo de nivel fácil." >&2
+            STORYLINE="auto"
+        fi
+        ;;
+    medio)
+        if [[ "$STORYLINE" != "auto" && "$STORYLINE" != "B" && "$STORYLINE" != "C" ]]; then
+            echo "[!] Aviso: el storyline '${STORYLINE}' corresponde a dificultad superior; forzando modo 'auto' de nivel medio." >&2
+            STORYLINE="auto"
+        fi
+        ;;
+    dificil)
+        if [[ "$STORYLINE" == "D" ]]; then
+            echo "[!] Aviso: el storyline 'D' corresponde a nivel experto; forzando modo 'auto' de nivel difícil." >&2
+            STORYLINE="auto"
+        fi
+        ;;
+esac
+
+SEED_INPUT="${4:-${LAB_SEED:-}}"
+
 mkdir -p "$STAGING_DIR" "$RUNTIME_DIR"
+
+# Generar pool de entropía (determinista si se especifica semilla; /dev/urandom en caso contrario)
+RAND_META="$(python3 - "$SEED_INPUT" <<'PYEOF'
+import hashlib, os, random, sys
+
+seed_in = sys.argv[1].strip()
+if seed_in:
+    deterministic = "true"
+    effective_seed = seed_in
+    seed_int = int.from_bytes(hashlib.sha256(seed_in.encode("utf-8")).digest()[:8], "big")
+    seed_tag = hashlib.sha256(seed_in.encode("utf-8")).hexdigest()[:8].upper()
+else:
+    deterministic = "false"
+    raw = os.urandom(8)
+    seed_int = int.from_bytes(raw, "big")
+    effective_seed = raw.hex()[:12]
+    seed_tag = raw.hex()[:8].upper()
+
+rng = random.Random(seed_int)
+nums = " ".join(str(rng.randrange(0, 1000000)) for _ in range(48))
+print(f"{deterministic}|{effective_seed}|{seed_tag}|{nums}")
+PYEOF
+)"
+
+IFS='|' read -r DETERMINISTIC EFFECTIVE_SEED SEED_TAG RAND_STR <<< "$RAND_META"
+read -ra RAND_POOL <<< "$RAND_STR"
+RAND_IDX=0
+
+next_rand() {
+    local idx=$(( RAND_IDX % ${#RAND_POOL[@]} ))
+    local val="${RAND_POOL[$idx]}"
+    RAND_IDX=$(( RAND_IDX + 1 ))
+    echo "$val"
+}
+
+rand_int() {
+    local mod="$1"
+    local r
+    r="$(next_rand)"
+    echo $(( r % mod ))
+}
 
 # Cargar las 12 categorías del catálogo cerrado G5
 for cat_file in "${CATALOG_DIR}"/*.sh; do
@@ -56,11 +121,16 @@ done
 pick_random() {
     local items=("$@")
     local count=${#items[@]}
-    local idx=$(( RANDOM % count ))
+    local idx
+    idx="$(rand_int "$count")"
     echo "${items[$idx]}"
 }
 
-SCENARIO_ID="INC-$(date '+%Y%m%d-%H%M%S')-$(( 100 + RANDOM % 900 ))"
+if [[ "$DETERMINISTIC" == "true" ]]; then
+    SCENARIO_ID="INC-S-${SEED_TAG}"
+else
+    SCENARIO_ID="INC-$(date '+%Y%m%d-%H%M%S')-$(( 100 + $(rand_int 900) ))"
+fi
 
 CHAIN_NAME=""
 CHAIN_THEME_ES=""
@@ -245,9 +315,24 @@ BENNET
 }
 
 # ==============================================================================
+# Parámetros rotatorios comunes validados por lista blanca
+# ==============================================================================
+worker_p="$(pick_random cache_sync kworker_u telemetry_d idx_agent)"
+worker_user_p="$(pick_random www-data auditor)"
+worker_loc_p="$(pick_random shm vartmp)"
+port_p="$(pick_random 4812 5052 7443 9199)"
+svc_p="$(pick_random net-telemetry db-sync-agent sys-health-mon auth-relay)"
+cron_p="$(pick_random sys-health-sync log-rotate-ext metric-push)"
+cron_target_p="$(pick_random tmp_collector opt_diag spool_sync)"
+src_ip_p="$(pick_random 192.168.56.77 192.168.56.84 192.168.56.91 172.16.31.44)"
+bad_user_p="$(pick_random admin deploy_ext oracle soporte_ext)"
+acct_ip_p="$(pick_random 10.10.42.88 10.10.42.105 172.16.31.44)"
+acct_port_p="$(pick_random 51290 52418 53804 54112)"
+
+# ==============================================================================
 # Selección de escenario según storyline explícito o dificultad
 # ==============================================================================
-if [[ "$STORYLINE" != "auto" ]]; then
+if [[ "$STORYLINE" != "auto" && "$DIFFICULTY" != "facil" ]]; then
     case "$STORYLINE" in
         A) emit_storyline_A ;;
         B) emit_storyline_B ;;
@@ -259,49 +344,66 @@ if [[ "$STORYLINE" != "auto" ]]; then
         EMITTED_SCRIPT="${EMITTED_SCRIPT}"$'\n'"$(emit_false_positives)"$'\n'
     fi
 elif [[ "$DIFFICULTY" == "facil" ]]; then
-    chain_roll=$(( RANDOM % 4 ))
-    worker_p="$(pick_random cache_sync kworker_u telemetry_d idx_agent)"
-    port_p="$(pick_random 4812 5052 7443 9199)"
-    svc_p="$(pick_random net-telemetry db-sync-agent sys-health-mon)"
-    cron_p="$(pick_random sys-health-sync log-rotate-ext metric-push)"
+    # Nivel FÁCIL estricto: exactamente 2 anomalías directas G5 sin tampering ni mezcla de niveles superiores
+    chain_roll="$(rand_int 6)"
 
     case "$chain_roll" in
         0)
             CHAIN_NAME="F1_CRON_PERM"
-            CHAIN_THEME_ES="ejecución programada inesperada junto con permisos débiles en scripts administrativos"
-            CHAIN_THEME_EN="unexpected scheduled execution alongside weak permissions on administrative scripts"
-            add_anomaly "06" "$cron_p" "opt_diag"
-            add_anomaly "03" "world_writable_script"
+            CHAIN_THEME_ES="ejecución programada inesperada junto con permisos débiles en scripts o directorios operativos"
+            CHAIN_THEME_EN="unexpected scheduled execution alongside weak permissions on operational scripts or directories"
+            add_anomaly "06" "$cron_p" "$cron_target_p"
+            add_anomaly "03" "$(pick_random world_writable_script sticky_missing)"
             ;;
         1)
             CHAIN_NAME="F2_PROC_NET"
-            CHAIN_THEME_ES="proceso en ejecución desde ruta volátil vinculado a un puerto local no documentado"
-            CHAIN_THEME_EN="process running from volatile storage paired with an undocumented local listening port"
-            add_anomaly "01" "$worker_p" "www-data"
-            add_anomaly "11" "$port_p" "www-data"
+            CHAIN_THEME_ES="proceso en ejecución desde ruta temporal vinculado a un puerto local no documentado"
+            CHAIN_THEME_EN="process running from temporary storage paired with an undocumented local listening port"
+            add_anomaly "01" "$worker_p" "$worker_user_p" "$worker_loc_p"
+            add_anomaly "11" "$port_p" "$(pick_random www-data auditor)"
             ;;
         2)
             CHAIN_NAME="F3_SVC_LOG"
             CHAIN_THEME_ES="servicio registrado fuera del inventario base y eventos inusuales en bitácoras"
             CHAIN_THEME_EN="unregistered service unit alongside unusual entries in system logs"
             add_anomaly "02" "$svc_p" "www-data"
-            add_anomaly "10" "ssh_bruteforce_hit"
+            local_log_var="$(pick_random ssh_bruteforce_hit sudo_failures)"
+            if [[ "$local_log_var" == "ssh_bruteforce_hit" ]]; then
+                add_anomaly "10" "ssh_bruteforce_hit" "$src_ip_p" "$bad_user_p"
+            else
+                add_anomaly "10" "$local_log_var"
+            fi
             ;;
         3)
             CHAIN_NAME="F4_SUID_TIME"
             CHAIN_THEME_ES="binario con privilegios especiales SUID y anomalías en marcas temporales"
             CHAIN_THEME_EN="unexpected SUID binary paired with timestamp discrepancies"
-            add_anomaly "09" "$(pick_random local_bin_dot opt_helper)"
-            add_anomaly "05" "backdated_2021"
+            add_anomaly "09" "$(pick_random local_bin_dot opt_helper var_tmp_bin)"
+            add_anomaly "05" "$(pick_random backdated_2021 backdated_2022 recent_spike)"
+            ;;
+        4)
+            CHAIN_NAME="F5_HIDDEN_CFG"
+            CHAIN_THEME_ES="presencia de artefactos ocultos en rutas de trabajo y cambios en configuración local"
+            CHAIN_THEME_EN="hidden artifacts in working paths alongside unauthorized local configuration edits"
+            add_anomaly "04" "$(pick_random var_tmp_idx srv_cache opt_dot)"
+            add_anomaly "12" "$(pick_random hosts_redirect app_debug_flag cron_allow_drift)"
+            ;;
+        5)
+            CHAIN_NAME="F6_USER_LOG"
+            CHAIN_THEME_ES="actividad inesperada en una cuenta de sistema y eventos repetidos en registros de acceso"
+            CHAIN_THEME_EN="unexpected local service account activity paired with repeated access log anomalies"
+            add_anomaly "07" "$(pick_random backup games)" "$acct_ip_p" "$acct_port_p"
+            local_log_var="$(pick_random ssh_bruteforce_hit sudo_failures)"
+            if [[ "$local_log_var" == "ssh_bruteforce_hit" ]]; then
+                add_anomaly "10" "ssh_bruteforce_hit" "$src_ip_p" "$bad_user_p"
+            else
+                add_anomaly "10" "$local_log_var"
+            fi
             ;;
     esac
 
 elif [[ "$DIFFICULTY" == "medio" ]]; then
-    chain_roll=$(( RANDOM % 6 ))
-    worker_p="$(pick_random cache_sync kworker_u telemetry_d idx_agent)"
-    port_p="$(pick_random 4812 5052 7443 9199)"
-    svc_p="$(pick_random net-telemetry db-sync-agent sys-health-mon auth-relay)"
-    cron_p="$(pick_random sys-health-sync log-rotate-ext metric-push)"
+    chain_roll="$(rand_int 6)"
     acct_p="$(pick_random backup games)"
 
     case "$chain_roll" in
@@ -317,7 +419,7 @@ elif [[ "$DIFFICULTY" == "medio" ]]; then
             CHAIN_NAME="M2_USER_PRIV_LOG"
             CHAIN_THEME_ES="uso anómalo de cuenta técnica, delegación excesiva de privilegios y rastros en autenticación"
             CHAIN_THEME_EN="anomalous use of a service account, excessive privilege delegation, and authentication log traces"
-            add_anomaly "07" "$acct_p"
+            add_anomaly "07" "$acct_p" "$acct_ip_p" "$acct_port_p"
             if [[ "$acct_p" == "backup" ]]; then
                 add_anomaly "08" "sudoers_backup"
             else
@@ -329,7 +431,7 @@ elif [[ "$DIFFICULTY" == "medio" ]]; then
             CHAIN_NAME="M3_CRON_PERM_TIME"
             CHAIN_THEME_ES="automatización programada no autorizada con permisos alterados y manipulación temporal"
             CHAIN_THEME_EN="unauthorized scheduled automation with weakened permissions and timestamp tampering"
-            add_anomaly "06" "$cron_p" "tmp_collector"
+            add_anomaly "06" "$cron_p" "$cron_target_p"
             add_anomaly "03" "$(pick_random acl_backup_write sticky_missing)"
             add_anomaly "05" "$(pick_random recent_spike future_drift)"
             ;;
@@ -337,7 +439,7 @@ elif [[ "$DIFFICULTY" == "medio" ]]; then
             CHAIN_NAME="M4_PROC_SUID_CFG"
             CHAIN_THEME_ES="proceso no reconocido, binario SUID fuera de catálogo y alteración de configuración local"
             CHAIN_THEME_EN="unrecognized background process, out-of-inventory SUID binary, and local config changes"
-            add_anomaly "01" "$worker_p" "auditor"
+            add_anomaly "01" "$worker_p" "auditor" "$worker_loc_p"
             add_anomaly "09" "$(pick_random opt_helper var_tmp_bin)"
             add_anomaly "12" "$(pick_random hosts_redirect app_debug_flag)"
             ;;
@@ -346,11 +448,7 @@ elif [[ "$DIFFICULTY" == "medio" ]]; then
     esac
 
 elif [[ "$DIFFICULTY" == "dificil" ]]; then
-    chain_roll=$(( RANDOM % 5 ))
-    worker_p="$(pick_random cache_sync kworker_u telemetry_d idx_agent)"
-    port_p="$(pick_random 4812 5052 7443 9199)"
-    svc_p="$(pick_random net-telemetry db-sync-agent sys-health-mon auth-relay)"
-    cron_p="$(pick_random sys-health-sync log-rotate-ext metric-push)"
+    chain_roll="$(rand_int 5)"
 
     case "$chain_roll" in
         0)
@@ -366,7 +464,7 @@ elif [[ "$DIFFICULTY" == "dificil" ]]; then
             CHAIN_NAME="D2_ESCALADA_CUENTA_CFG"
             CHAIN_THEME_ES="actividad sospechosa en cuenta técnica, escalada mediante privilegios/ACL, permisos relajados y cambios de configuración"
             CHAIN_THEME_EN="suspicious service account activity, privilege/ACL drift, loose permissions, and configuration tampering"
-            add_anomaly "07" "backup"
+            add_anomaly "07" "backup" "$acct_ip_p" "$acct_port_p"
             add_anomaly "08" "sudoers_backup"
             add_anomaly "03" "acl_backup_write"
             add_anomaly "12" "app_debug_flag"
@@ -376,7 +474,7 @@ elif [[ "$DIFFICULTY" == "dificil" ]]; then
             CHAIN_THEME_ES="tarea periódica encubierta, proceso residente en memoria temporal, binario SUID inusual y manipulación de fechas"
             CHAIN_THEME_EN="covert scheduled job, memory-backed worker process, unusual SUID binary, and timestamp manipulation"
             add_anomaly "06" "$cron_p" "spool_sync"
-            add_anomaly "01" "$worker_p" "www-data"
+            add_anomaly "01" "$worker_p" "www-data" "$worker_loc_p"
             add_anomaly "09" "var_tmp_bin"
             add_anomaly "05" "recent_spike"
             ;;
@@ -390,7 +488,7 @@ elif [[ "$DIFFICULTY" == "dificil" ]]; then
 
 else
     # EXPERTO: incidentes multi-etapa con correlación completa G9-G12, ruido y/o tampering
-    chain_roll=$(( RANDOM % 4 ))
+    chain_roll="$(rand_int 4)"
     case "$chain_roll" in
         0)
             emit_storyline_A
@@ -420,6 +518,21 @@ else
             ;;
     esac
     EMITTED_SCRIPT="${EMITTED_SCRIPT}"$'\n'"$(emit_false_positives)"$'\n'
+fi
+
+# Validación de invariante estricto de dificultad (defensa en profundidad)
+if [[ "$DIFFICULTY" == "facil" ]]; then
+    case "$CHAIN_NAME" in
+        F1_*|F2_*|F3_*|F4_*|F5_*|F6_*) ;;
+        *)
+            echo "[!] Error interno: cadena '${CHAIN_NAME}' fuera de rango para dificultad 'facil'." >&2
+            exit 1
+            ;;
+    esac
+    if [[ "${#SELECTED_ITEMS[@]}" -ne 2 ]]; then
+        echo "[!] Error interno: dificultad 'facil' debe contener exactamente 2 anomalías." >&2
+        exit 1
+    fi
 fi
 
 # ==============================================================================
@@ -485,6 +598,8 @@ context = {
     "scenario_id": "${SCENARIO_ID}",
     "difficulty": "${DIFFICULTY}",
     "storyline": "${STORYLINE}",
+    "seed": "${EFFECTIVE_SEED}",
+    "deterministic": ${DETERMINISTIC^},
     "theme_es": "${CHAIN_THEME_ES}",
     "theme_en": "${CHAIN_THEME_EN}",
     "categories": $(printf '%s\n' "${CATEGORIES_LIST[@]}" | python3 -c 'import sys,json; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))'),
@@ -498,6 +613,8 @@ manifest = {
     "scenario_id": "${SCENARIO_ID}",
     "difficulty": "${DIFFICULTY}",
     "storyline": "${STORYLINE}",
+    "seed": "${EFFECTIVE_SEED}",
+    "deterministic": ${DETERMINISTIC^},
     "chain": "${CHAIN_NAME}",
     "anomalies": $(printf '%s\n' "${SELECTED_ITEMS[@]}" | python3 -c 'import sys,json; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))'),
     "false_positives": "${FALSE_POSITIVES_DESC}"
@@ -514,4 +631,4 @@ if [[ -f "${BASE_DIR}/ai/narrator.py" ]]; then
     python3 "${BASE_DIR}/ai/narrator.py"
 fi
 
-echo "Escenario preparado: ${SCENARIO_ID} (Dificultad: ${DIFFICULTY}, Storyline: ${STORYLINE})"
+echo "Escenario preparado: ${SCENARIO_ID} (Dificultad: ${DIFFICULTY}, Storyline: ${STORYLINE}, Semilla: ${EFFECTIVE_SEED})"

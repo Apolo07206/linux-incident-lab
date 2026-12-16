@@ -14,22 +14,32 @@
 
 catalog_10_emit() {
     local log_pattern="${1:-ssh_bruteforce_hit}"
+    local src_ip="${2:-192.168.56.77}"
+    local bad_user="${3:-admin}"
 
     case "$log_pattern" in
         ssh_bruteforce_hit|sudo_failures|offhours_recon) ;;
         *) log_pattern="ssh_bruteforce_hit" ;;
     esac
+    case "$src_ip" in
+        192.168.56.77|192.168.56.84|192.168.56.91|172.16.31.44) ;;
+        *) src_ip="192.168.56.77" ;;
+    esac
+    case "$bad_user" in
+        admin|deploy_ext|oracle|soporte_ext) ;;
+        *) bad_user="admin" ;;
+    esac
 
     case "$log_pattern" in
         ssh_bruteforce_hit)
-            cat <<'EOF'
+            cat <<EOF
 # --- [LOG-01] Ráfaga de intentos SSH fallidos y acceso inusual ---
 for p in 49102 49105 49111 49118 49124; do
-    printf "%s %s sshd[610]: Failed password for invalid user admin from 192.168.56.77 port %s ssh2\n" "$(date '+%b %e %H:%M:%S')" "$(hostname)" "$p" >> /var/log/auth.log
-    printf "%s %s sshd[610]: Failed password for invalid user admin from 192.168.56.77 port %s ssh2\n" "$(date '+%b %e %H:%M:%S')" "$(hostname)" "$p" >> /var/log/journal-sim/ssh.service.log
+    printf "%s %s sshd[610]: Failed password for invalid user %s from %s port %s ssh2\n" "\$(date '+%b %e %H:%M:%S')" "\$(hostname)" "${bad_user}" "${src_ip}" "\$p" >> /var/log/auth.log
+    printf "%s %s sshd[610]: Failed password for invalid user %s from %s port %s ssh2\n" "\$(date '+%b %e %H:%M:%S')" "\$(hostname)" "${bad_user}" "${src_ip}" "\$p" >> /var/log/journal-sim/ssh.service.log
 done
-printf "%s %s sshd[625]: Failed password for backup from 192.168.56.77 port 49130 ssh2\n" "$(date '+%b %e %H:%M:%S')" "$(hostname)" >> /var/log/auth.log
-printf "%s %s sshd[625]: Failed password for backup from 192.168.56.77 port 49130 ssh2\n" "$(date '+%b %e %H:%M:%S')" "$(hostname)" >> /var/log/journal-sim/ssh.service.log
+printf "%s %s sshd[625]: Failed password for backup from %s port 49130 ssh2\n" "\$(date '+%b %e %H:%M:%S')" "\$(hostname)" "${src_ip}" >> /var/log/auth.log
+printf "%s %s sshd[625]: Failed password for backup from %s port 49130 ssh2\n" "\$(date '+%b %e %H:%M:%S')" "\$(hostname)" "${src_ip}" >> /var/log/journal-sim/ssh.service.log
 EOF
             ;;
         sudo_failures)

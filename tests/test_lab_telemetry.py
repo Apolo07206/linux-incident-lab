@@ -31,7 +31,7 @@ sys.path.insert(0, str(TEL_DIR))
 
 from capability_probe import collect_capabilities  # noqa: E402
 from correlator import correlate_events  # noqa: E402
-from event_normalizer import collect_and_normalize  # noqa: E402
+from event_normalizer import collect_and_normalize, detect_log_provenance  # noqa: E402
 from fim_monitor import (  # noqa: E402
     build_baseline,
     check_log_tampering,
@@ -687,6 +687,199 @@ exit 0
             )
             self.assertIn("Recent message", j_res.stdout)
             self.assertNotIn("Old message", j_res.stdout)
+
+    def test_11_facil_variability_and_strict_difficulty_enforcement(self) -> None:
+        observed_chains: set[str] = set()
+        observed_payloads: set[str] = set()
+        forbidden_higher_tokens = (
+            "mantenimiento-disco-oficial",
+            "svc_ops",
+            "G11-TAMPER",
+            "G9-SSH",
+            "G9-ACCT",
+            "G10-PERSIST",
+            "STORY_",
+        )
+
+        try:
+            # 12 corridas consecutivas sin semilla fija: deben variar sin salirse jamás de 'facil'
+            for _ in range(12):
+                subprocess.run(
+                    [
+                        "bash",
+                        str(ROOT_DIR / "engine" / "scenario_generator.sh"),
+                        "facil",
+                        "g1,g2,g3,g6,g7,g8,g9,g10,g11,g12",
+                        "auto",
+                    ],
+                    cwd=str(ROOT_DIR),
+                    env={**os.environ, "AI_ENGINE": "none", "LAB_SEED": ""},
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    timeout=15,
+                )
+
+                apply_sh = ROOT_DIR / "runtime" / "staging" / "apply_scenario.sh"
+                ctx_json = ROOT_DIR / "runtime" / "staging" / "report_context.json"
+                manifest_json = ROOT_DIR / "runtime" / "last_manifest.json"
+
+                subprocess.run(["bash", "-n", str(apply_sh)], check=True, timeout=5)
+                apply_body = apply_sh.read_text(encoding="utf-8")
+                ctx = json.loads(ctx_json.read_text(encoding="utf-8"))
+                manifest = json.loads(manifest_json.read_text(encoding="utf-8"))
+
+                self.assertEqual(ctx["difficulty"], "facil")
+                self.assertEqual(ctx["storyline"], "auto")
+                self.assertFalse(ctx["deterministic"])
+                self.assertEqual(manifest["difficulty"], "facil")
+                self.assertEqual(manifest["storyline"], "auto")
+                self.assertRegex(manifest["chain"], r"^F[1-6]_")
+                self.assertEqual(len(manifest["anomalies"]), 2)
+
+                for tok in forbidden_higher_tokens:
+                    self.assertNotIn(tok, apply_body, f"Artefacto de nivel superior '{tok}' filtrado en facil")
+
+                observed_chains.add(manifest["chain"])
+                # Ignorar línea con SCENARIO_ID temporal al comparar variabilidad real del escenario
+                normalized_lines = [
+                    ln for ln in apply_body.splitlines() if not ln.startswith("# Script efímero de inicialización")
+                ]
+                observed_payloads.add("\n".join(normalized_lines))
+
+            self.assertGreaterEqual(len(observed_chains), 3, f"Poca variedad de cadenas en facil: {observed_chains}")
+            self.assertGreaterEqual(len(observed_payloads), 5, "Poca variedad de payload entre corridas consecutivas")
+
+            # Intentar forzar storyline 'D' (experto) con dificultad 'facil': debe rechazarse y quedarse en facil/auto
+            force_res = subprocess.run(
+                [
+                    "bash",
+                    str(ROOT_DIR / "engine" / "scenario_generator.sh"),
+                    "facil",
+                    "g1,g2,g3,g6,g7,g8,g9,g10,g11,g12",
+                    "D",
+                ],
+                cwd=str(ROOT_DIR),
+                env={**os.environ, "AI_ENGINE": "none", "LAB_SEED": ""},
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=15,
+            )
+            self.assertIn("forzando modo 'auto'", force_res.stderr)
+            forced_manifest = json.loads((ROOT_DIR / "runtime" / "last_manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(forced_manifest["difficulty"], "facil")
+            self.assertEqual(forced_manifest["storyline"], "auto")
+            self.assertRegex(forced_manifest["chain"], r"^F[1-6]_")
+            self.assertEqual(len(forced_manifest["anomalies"]), 2)
+
+            # Verificar clasificación de procedencia en IPs sintéticas rotadas
+            for ip in ("192.168.56.84", "192.168.56.91", "10.10.42.105", "172.16.31.44"):
+                sample_line = f"Dec 15 10:00:00 srv-ops-01 sshd[900]: Failed password for invalid user admin from {ip} port 52418 ssh2"
+                self.assertEqual(detect_log_provenance(sample_line), "synthetic_event")
+        finally:
+            subprocess.run(
+                ["bash", str(ROOT_DIR / "engine" / "cleanup.sh")],
+                cwd=str(ROOT_DIR),
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=15,
+            )
+
+    def test_12_seed_reproducibility_and_lab_cli_seed(self) -> None:
+        def _run_seeded(seed: str) -> dict[str, str]:
+            subprocess.run(
+                [
+                    "bash",
+                    str(ROOT_DIR / "engine" / "scenario_generator.sh"),
+                    "facil",
+                    "g1,g2,g3,g6,g7,g8,g9,g10,g11,g12",
+                    "auto",
+                    seed,
+                ],
+                cwd=str(ROOT_DIR),
+                env={**os.environ, "AI_ENGINE": "none"},
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=15,
+            )
+            return {
+                "apply": (ROOT_DIR / "runtime" / "staging" / "apply_scenario.sh").read_text(encoding="utf-8"),
+                "ctx": (ROOT_DIR / "runtime" / "staging" / "report_context.json").read_text(encoding="utf-8"),
+                "manifest": (ROOT_DIR / "runtime" / "last_manifest.json").read_text(encoding="utf-8"),
+                "assign": (ROOT_DIR / "runtime" / "staging" / "asignacion_revision.txt").read_text(encoding="utf-8"),
+            }
+
+        try:
+            run_a1 = _run_seeded("semilla-prueba-42")
+            run_a2 = _run_seeded("semilla-prueba-42")
+            self.assertEqual(run_a1, run_a2, "La misma semilla debe producir salidas idénticas byte a byte")
+
+            ctx_a = json.loads(run_a1["ctx"])
+            manifest_a = json.loads(run_a1["manifest"])
+            self.assertEqual(ctx_a["seed"], "semilla-prueba-42")
+            self.assertTrue(ctx_a["deterministic"])
+            self.assertEqual(manifest_a["seed"], "semilla-prueba-42")
+            self.assertTrue(manifest_a["deterministic"])
+
+            run_b = _run_seeded("semilla-prueba-99")
+            self.assertNotEqual(run_a1["apply"], run_b["apply"])
+        finally:
+            subprocess.run(
+                ["bash", str(ROOT_DIR / "engine" / "cleanup.sh")],
+                cwd=str(ROOT_DIR),
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=15,
+            )
+
+        # Validar CLI ./lab.sh --start facil --seed cli-seed-01 en workspace aislado
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, mock_bin, _, _ = self._setup_isolated_lab_workspace(Path(tmp))
+            env = {
+                **os.environ,
+                "PATH": f"{mock_bin}:{os.environ.get('PATH', '')}",
+                "AI_ENGINE": "none",
+            }
+            res = subprocess.run(
+                ["bash", str(ws / "lab.sh"), "--start", "facil", "--seed", "cli-seed-01"],
+                cwd=str(ws),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=30,
+            )
+            self.assertIn("Dificultad / Seed  : facil | cli-seed-01", res.stdout)
+
+            ws_manifest = json.loads((ws / "runtime" / "last_manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(ws_manifest["difficulty"], "facil")
+            self.assertEqual(ws_manifest["seed"], "cli-seed-01")
+            self.assertTrue(ws_manifest["deterministic"])
+
+            # Comparar contra corrida directa con la misma semilla
+            ws_apply = (ws / "runtime" / "staging" / "apply_scenario.sh").read_text(encoding="utf-8")
+            subprocess.run(
+                [
+                    "bash",
+                    str(ws / "engine" / "scenario_generator.sh"),
+                    "facil",
+                    "g1,g2,g3,g6,g7,g8,g9,g10,g11,g12",
+                    "auto",
+                    "cli-seed-01",
+                ],
+                cwd=str(ws),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=15,
+            )
+            direct_apply = (ws / "runtime" / "staging" / "apply_scenario.sh").read_text(encoding="utf-8")
+            self.assertEqual(ws_apply, direct_apply)
 
 
 if __name__ == "__main__":

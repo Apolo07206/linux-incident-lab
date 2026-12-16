@@ -99,7 +99,18 @@ def make_event(
 
 
 def detect_log_provenance(line: str) -> str:
-    if any(tok in line for tok in ("MockFingerprint", "[SYNTH]", "192.168.56.77", "10.10.42.88", "LabEvidenceBeforeTamper", "boot-1")):
+    if any(
+        tok in line
+        for tok in (
+            "MockFingerprint",
+            "[SYNTH]",
+            "192.168.56.",
+            "10.10.42.",
+            "172.16.31.",
+            "LabEvidenceBeforeTamper",
+            "boot-1",
+        )
+    ):
         return "synthetic_event"
     return "real_telemetry"
 

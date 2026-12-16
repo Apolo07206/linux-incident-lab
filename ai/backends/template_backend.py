@@ -16,11 +16,12 @@ def generate_from_template(context: Dict[str, Any], templates_path: Path) -> str
     theme_es = context.get("theme_es", "cambios inesperados en el comportamiento del servidor")
     theme_en = context.get("theme_en", "unexpected changes in server behavior")
     hints = context.get("subtle_hints", [])
+    rng = random.Random(str(context["seed"])) if context.get("deterministic") and context.get("seed") else random.Random()
 
-    opening_es = random.choice(tpl["openings_es"])
-    opening_en = random.choice(tpl["openings_en"])
-    req_es = random.choice(tpl["requests_es"])
-    req_en = random.choice(tpl["requests_en"])
+    opening_es = rng.choice(tpl["openings_es"])
+    opening_en = rng.choice(tpl["openings_en"])
+    req_es = rng.choice(tpl["requests_es"])
+    req_en = rng.choice(tpl["requests_en"])
     note_es = tpl["difficulty_notes_es"].get(diff, tpl["difficulty_notes_es"]["facil"])
     note_en = tpl["difficulty_notes_en"].get(diff, tpl["difficulty_notes_en"]["facil"])
 
